@@ -2,11 +2,9 @@
 
 <img src="custom_components/google_health_garmin_weight_sync/brand/icon.png" alt="Scale with a dial" width="64" height="64">
 
-This unofficial Home Assistant integration copies weigh-ins from Google Health to Garmin Connect, preserving the measurement time and including body fat percentage when available. It can pick up Fitbit Aria readings once they reach Google Health. It reads all weight sources in the selected Google account. **Dry-run mode is enabled by default.**
+This unofficial Home Assistant integration copies weigh-ins from Google Health to Garmin Connect, preserving the measurement time and including body fat percentage when available. It reads all weight sources in the selected Google account. **Dry-run mode is enabled by default.**
 
 Optionally connect Strava to update the current athlete profile weight from the newest eligible weigh-in. Garmin keeps its dated measurement history. Both destinations share one settings screen and the existing manual sync action.
-
-On November 4, 2026, a Home Assistant installation successfully previewed weigh-ins from two days and uploaded a weigh-in to Garmin Connect in live mode.
 
 ## Upgrade from YAML (0.1.x or 0.2.x)
 
@@ -51,9 +49,3 @@ The bridge uses the Google Health integration's internal client for historical d
 ## Install from HACS once published
 
 In **HACS → ⋮ → Custom repositories**, add `https://github.com/nmaitland/homeassistant-health-syncer`, choose **Integration**, then download **Google Health Weight Sync**. Follow the configuration and dry-run steps above. [HACS custom repository instructions](https://www.hacs.xyz/docs/faq/custom_repositories/)
-
-## Maintainer checklist for the first release
-
-1. Complete the repeat-run, restart, and catch-up checks above. Record the HA Core and Garmin Connect integration versions alongside the verified outcomes.
-2. Publish this folder at `nmaitland/homeassistant-health-syncer` as a public GitHub repository with Issues enabled. Set a description and topics such as `home-assistant`, `hacs`, and `garmin-connect`. Keep the root layout, including `hacs.json`, `LICENSE`, and the single component under `custom_components`. [HACS repository requirements](https://www.hacs.xyz/docs/publish/start/)
-3. Confirm **Validate HACS repository** passes in GitHub Actions. Download the default branch through HACS and repeat the dry run to verify the packaged install. Then publish a GitHub Release tagged to match the component manifest. Share the custom repository URL. Default-store inclusion is a separate, optional submission. [HACS integration publishing](https://www.hacs.xyz/docs/publish/integration/)
