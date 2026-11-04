@@ -1,0 +1,11 @@
+{
+  "domain": "google_health_garmin_weight_sync",
+  "name": "Google Health to Garmin Connect: Weight Sync",
+  "codeowners": ["@nmaitland"],
+  "dependencies": ["google_health"],
+  "documentation": "https://github.com/nmaitland/ha-health-syncer",
+  "integration_type": "service",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/nmaitland/ha-health-syncer/issues",
+  "version": "0.1.0"
+}

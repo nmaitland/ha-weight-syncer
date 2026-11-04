@@ -1,0 +1,3 @@
+sync:
+  name: Sync measurements
+  description: Check Google Health now. In dry-run mode, log the proposed Garmin uploads.
