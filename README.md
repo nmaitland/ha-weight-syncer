@@ -1,4 +1,4 @@
-# Google Health Weight Sync (Garmin Connect and Strava)
+# Google Health Weight Sync
 
 <img src="custom_components/google_health_garmin_weight_sync/brand/icon.png" alt="Scale with a dial" width="64" height="64">
 
@@ -10,7 +10,7 @@ On November 4, 2026, a Home Assistant installation successfully previewed weigh-
 
 ## Upgrade from YAML (0.1.x or 0.2.x)
 
-1. Back up Home Assistant. Replace the entire `custom_components/google_health_garmin_weight_sync` folder with version 0.3.0. **Keep your existing YAML block for the first restart** so HA can import your settings.
+1. Back up Home Assistant. Replace the entire `custom_components/google_health_garmin_weight_sync` folder with the latest version. **Keep your existing YAML block for the first restart** so HA can import your settings.
 2. Restart HA. Under **Settings → Devices & services → Google Health Weight Sync**, open **Configure** (gear icon). Verify the start date, overlap, interval, Garmin sensor, and both preview switches match your previous settings. If you already linked Strava, the integration reuses its account entry and tokens. Both upload checkpoints are preserved.
 3. Once verified, remove only the `google_health_garmin_weight_sync:` block from `configuration.yaml`. Keep any `logger:` configuration you use for previews. Future edits belong in **Configure**. Options are saved immediately and survive restarts. Leaving the old block in place can re-import it if you later delete the entry.
 
@@ -19,7 +19,7 @@ If upgrading from an earlier differently named prototype, rename the old YAML ke
 ## First test in Home Assistant
 
 1. Configure exactly one **Google Health** account and grant **Health metrics and measurements**. Confirm a known weigh-in appears on its weight sensor. For Garmin uploads, install cyberjunky's **Garmin Connect** integration and configure the receiving account. In **Developer tools → Actions**, verify `garmin_connect.add_body_composition` exists. [Google Health setup](https://www.home-assistant.io/integrations/google_health/) · [Garmin Connect integration](https://github.com/cyberjunky/home-assistant-garmin_connect)
-2. Copy the component folder into `custom_components` beside your HA configuration file and restart. Choose **Settings → Devices & services → Add integration → Google Health Weight Sync (Garmin Connect and Strava)**. Pick the UTC date of your test weigh-in. Set the overlap (1–90 days) and interval (1–24 hours). Select a Garmin weight sensor if you have multiple Garmin accounts. Leave **Preview all uploads** and **Preview Strava uploads** on.
+2. Copy the component folder into `custom_components` beside your HA configuration file and restart. Choose **Settings → Devices & services → Add integration → Google Health Weight Sync**. Pick the UTC date of your test weigh-in. Set the overlap (1–90 days) and interval (1–24 hours). Select a Garmin weight sensor if you have multiple Garmin accounts. Leave **Preview all uploads** and **Preview Strava uploads** on.
 3. For previews, enable the component logger at `info`. Under **Developer tools → Actions → YAML mode**, perform this action:
 
 ```yaml
@@ -50,7 +50,7 @@ The bridge uses the Google Health integration's internal client for historical d
 
 ## Install from HACS once published
 
-In **HACS → ⋮ → Custom repositories**, add `https://github.com/nmaitland/homeassistant-health-syncer`, choose **Integration**, then download **Google Health Weight Sync (Garmin Connect and Strava)**. Follow the configuration and dry-run steps above. [HACS custom repository instructions](https://www.hacs.xyz/docs/faq/custom_repositories/)
+In **HACS → ⋮ → Custom repositories**, add `https://github.com/nmaitland/homeassistant-health-syncer`, choose **Integration**, then download **Google Health Weight Sync**. Follow the configuration and dry-run steps above. [HACS custom repository instructions](https://www.hacs.xyz/docs/faq/custom_repositories/)
 
 ## Maintainer checklist for the first release
 

@@ -1,4 +1,5 @@
 {
+  "title": "Google Health Weight Sync",
   "config": {
     "step": {
       "reauth_confirm": {
@@ -46,7 +47,7 @@
     "step": {
       "init": {
         "title": "Weight Sync settings",
-        "description": "Saving changes reloads the sync schedule. A check runs about 45 seconds later.",
+        "description": "Saving changes reloads the sync schedule. A check runs about 45 seconds later. To link Strava, add your client ID and secret in Application credentials, then choose Reconfigure on the Weight Sync entry.",
         "data": {
           "start_date": "First weigh-in date (UTC)",
           "overlap_days": "Days to recheck",
