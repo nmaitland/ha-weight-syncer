@@ -1,0 +1,16 @@
+name: Test weight sync
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run synthetic syncs with Home Assistant Core
+        run: |
+          docker run --rm --entrypoint python -v "$PWD:/repo:ro" -w /repo \
+            ghcr.io/home-assistant/home-assistant:2026.10.4 -B -m unittest discover -s tests

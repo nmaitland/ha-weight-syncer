@@ -1,8 +1,10 @@
-# Google Health to Garmin Connect: Weight Sync
+# Google Health Weight Sync (Garmin Connect and Strava)
 
 <img src="custom_components/google_health_garmin_weight_sync/brand/icon.png" alt="Scale with a dial" width="64" height="64">
 
 This unofficial Home Assistant integration copies weigh-ins from Google Health to Garmin Connect, preserving the measurement time and including body fat percentage when available. It can pick up Fitbit Aria readings once they reach Google Health. It reads all weight sources in the selected Google account. **Dry-run mode is enabled by default.**
+
+Optionally connect Strava to update the current athlete profile weight from the newest eligible weigh-in. Garmin keeps its dated measurement history. Both destinations use the same YAML key and manual sync action as earlier releases.
 
 On November 4, 2026, a Home Assistant installation successfully previewed weigh-ins from two days and uploaded a weigh-in to Garmin Connect in live mode.
 
@@ -36,6 +38,16 @@ logger:
 
 **Stopping the test.** Set `dry_run: true` and restart to resume previews, or remove the `google_health_garmin_weight_sync:` configuration and restart to stop the bridge. Check Garmin directly before retrying a failed upload. Remove any unwanted test entry in Garmin itself. An HA backup does not undo a cloud upload. The preview log contains personal measurements. Redact values, timestamps, and account identifiers before posting logs.
 
+## Connect Strava
+
+1. Install the updated component folder and restart HA. Keep your existing `google_health_garmin_weight_sync:` YAML block. If Garmin is already live, leave its settings as they are. Strava starts in preview mode.
+2. Register your own Strava API application and note its client ID and secret. For the default Home Assistant OAuth redirect, use **my.home-assistant.io** as the **Authorization Callback Domain**. If you use a custom redirect URI, use its hostname. Strava requires an active subscription for Standard Tier developers. [Strava application settings](https://www.strava.com/settings/api) · [Developer tier requirements](https://communityhub.strava.com/insider-journal-9/an-update-to-our-developer-program-13428)
+3. In **Settings → Devices & services → Add integration**, choose **Google Health Weight Sync (Garmin Connect and Strava)**. Enter the Strava app credentials when prompted, sign in as the receiving athlete, and grant permission to update your profile (`profile:write`). Home Assistant stores and refreshes the tokens. If the entry asks for reauthentication, reconnect the same athlete.
+4. Run `google_health_garmin_weight_sync.sync` and search the raw Core log for `DRY RUN Strava profile weight` with the component logger at `info`. Check the weight and time, even if Garmin already synced the reading.
+5. To go live, add `strava_dry_run: false` inside your existing YAML block. Live Strava updates require **both** `dry_run: false` and `strava_dry_run: false`. Restart HA and check your profile on Strava after the startup sync. Run the action again to verify it skips that weigh-in. To pause only Strava, restore `strava_dry_run: true` and restart HA.
+
+Strava receives only the weight in kilograms. The integration saves the successful source timestamp on the Strava account entry. Older backfill cannot roll back a weight this integration already sent, and a failed Strava update is retried on the next scan with the newest eligible reading. Removing the Strava entry clears its checkpoint and disconnects that destination. [Strava athlete API](https://developers.strava.com/docs/reference/#api-Athletes-updateLoggedInAthlete)
+
 ## How backfill works
 
 The first scan starts at `start_date`. Subsequent scans start at the later of that date and the last uploaded timestamp minus `overlap_days`. The bridge pages through weight and body-fat history, accepts weights between 30 and 250 kg, and pairs the closest body-fat reading within five minutes if it is between 1% and 70%. A missing match sends weight alone.
@@ -46,10 +58,10 @@ The bridge uses the Google Health integration's internal client for historical d
 
 ## Install from HACS once published
 
-In **HACS → ⋮ → Custom repositories**, add `https://github.com/nmaitland/homeassistant-health-syncer`, choose **Integration**, then download **Google Health to Garmin Connect: Weight Sync**. Follow the configuration and dry-run steps above. [HACS custom repository instructions](https://www.hacs.xyz/docs/faq/custom_repositories/)
+In **HACS → ⋮ → Custom repositories**, add `https://github.com/nmaitland/homeassistant-health-syncer`, choose **Integration**, then download **Google Health Weight Sync (Garmin Connect and Strava)**. Follow the configuration and dry-run steps above. [HACS custom repository instructions](https://www.hacs.xyz/docs/faq/custom_repositories/)
 
 ## Maintainer checklist for the first release
 
 1. Complete the repeat-run, restart, and catch-up checks above. Record the HA Core and Garmin Connect integration versions alongside the verified outcomes.
 2. Publish this folder at `nmaitland/homeassistant-health-syncer` as a public GitHub repository with Issues enabled. Set a description and topics such as `home-assistant`, `hacs`, and `garmin-connect`. Keep the root layout, including `hacs.json`, `LICENSE`, and the single component under `custom_components`. [HACS repository requirements](https://www.hacs.xyz/docs/publish/start/)
-3. Confirm **Validate HACS repository** passes in GitHub Actions. Download the default branch through HACS and repeat the dry run to verify the packaged install. Then publish a GitHub Release tagged `v0.1.0` to match the component manifest. Share the custom repository URL. Default-store inclusion is a separate, optional submission. [HACS integration publishing](https://www.hacs.xyz/docs/publish/integration/)
+3. Confirm **Validate HACS repository** passes in GitHub Actions. Download the default branch through HACS and repeat the dry run to verify the packaged install. Then publish a GitHub Release tagged to match the component manifest. Share the custom repository URL. Default-store inclusion is a separate, optional submission. [HACS integration publishing](https://www.hacs.xyz/docs/publish/integration/)

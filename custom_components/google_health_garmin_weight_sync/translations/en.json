@@ -1,0 +1,17 @@
+{
+  "config": {
+    "step": {
+      "reauth_confirm": {
+        "description": "Reconnect your Strava account and allow access to update your profile weight."
+      }
+    },
+    "abort": {
+      "missing_profile_write": "Strava needs permission to update your profile weight. Start setup again and grant the profile write permission.",
+      "wrong_account": "Sign in to the same Strava athlete you originally connected.",
+      "single_instance_allowed": "A Strava account is already connected."
+    }
+  },
+  "application_credentials": {
+    "description": "Enter the client ID and secret from your Strava API application. For the default My Home Assistant redirect, set the application's Authorization Callback Domain to my.home-assistant.io."
+  }
+}

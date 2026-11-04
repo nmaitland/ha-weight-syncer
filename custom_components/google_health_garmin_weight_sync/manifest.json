@@ -1,11 +1,13 @@
 {
   "domain": "google_health_garmin_weight_sync",
-  "name": "Google Health to Garmin Connect: Weight Sync",
+  "name": "Google Health Weight Sync (Garmin Connect and Strava)",
   "codeowners": ["@nmaitland"],
-  "dependencies": ["google_health"],
+  "config_flow": true,
+  "dependencies": ["application_credentials", "google_health"],
   "documentation": "https://github.com/nmaitland/homeassistant-health-syncer",
   "integration_type": "service",
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/nmaitland/homeassistant-health-syncer/issues",
-  "version": "0.1.0"
+  "single_config_entry": true,
+  "version": "0.2.0"
 }

@@ -1,8 +1,4 @@
-"""Historical Google Health weight -> Garmin Connect bridge.
-
-Uses the official Google Health integration's authenticated API client and
-cyberjunky's Garmin Connect add_body_composition service.
-"""
+"""Sync Google Health weigh-ins to Garmin Connect and optionally Strava."""
 
 from __future__ import annotations
 
@@ -12,12 +8,19 @@ import logging
 
 import voluptuous as vol
 
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_ENTITY_ID
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.config_entry_oauth2_flow import (
+    OAuth2Session,
+    async_get_config_entry_implementation,
+)
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
+
+from .strava import async_sync_strava_weight
 
 DOMAIN = "google_health_garmin_weight_sync"
 _LOGGER = logging.getLogger(__name__)
@@ -33,6 +36,7 @@ SCHEMA = vol.Schema(
         vol.Optional(CONF_OVERLAP_DAYS, default=14): vol.All(vol.Coerce(int), vol.Range(min=1, max=90)),
         vol.Optional(CONF_INTERVAL_HOURS, default=3): vol.All(vol.Coerce(int), vol.Range(min=1, max=24)),
         vol.Optional(CONF_DRY_RUN, default=True): cv.boolean,
+        vol.Optional("strava_dry_run", default=True): cv.boolean,
         vol.Optional(CONF_ENTITY_ID): cv.entity_id,
     }
 )
@@ -44,6 +48,18 @@ def _parse_time(value: str) -> datetime:
     if dt.tzinfo is None:
         raise ValueError(f"Source measurement has no timezone: {value}")
     return dt.astimezone(UTC)
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Attach the optional Strava account to the YAML-configured sync."""
+    implementation = await async_get_config_entry_implementation(hass, entry)
+    entry.runtime_data = OAuth2Session(hass, entry, implementation)
+    return True
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """The sync only uses currently loaded entries."""
+    return True
 
 
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
@@ -63,7 +79,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     async def sync() -> None:
         nonlocal checkpoint, seen
         if lock.locked():
-            _LOGGER.info("Google Health to Garmin Connect: Weight Sync already running; skipping overlapping execution")
+            _LOGGER.info("Weight sync already running; skipping overlapping execution")
             return
         async with lock:
             google_entries = hass.config_entries.async_entries("google_health")
@@ -75,14 +91,18 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
             if body is None:
                 _LOGGER.error("Google Health body coordinator not ready; grant health measurements scope")
                 return
-            if not hass.services.has_service("garmin_connect", "add_body_composition"):
+            garmin_available = hass.services.has_service("garmin_connect", "add_body_composition")
+            strava_entries = hass.config_entries.async_loaded_entries(DOMAIN)
+            if not garmin_available:
                 if not options[CONF_DRY_RUN]:
                     _LOGGER.error(
-                        "Live sync stopped. Check that cyberjunky's Garmin Connect integration "
+                        "Skipping Garmin uploads. Check that cyberjunky's Garmin Connect integration "
                         "is configured and garmin_connect.add_body_composition appears in Developer tools > Actions"
                     )
-                    return
-                _LOGGER.info("Garmin upload action unavailable. Continuing with a Google Health preview")
+                    if not strava_entries:
+                        return
+                else:
+                    _LOGGER.info("Garmin upload action unavailable. Continuing with a Google Health preview")
             api = body.api
             floor = max(start, checkpoint - timedelta(days=options[CONF_OVERLAP_DAYS]))
             now = dt_util.utcnow()
@@ -119,7 +139,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
                 except (ValueError, TypeError, AttributeError):
                     _LOGGER.warning("Skipping unparseable weight data point")
             rows.sort(key=lambda row: (row[0], row[1]))
-            _LOGGER.info("Google Health to Garmin Connect: Weight Sync: %d weights since %s, %d already tracked", len(rows), floor, len(seen))
+            _LOGGER.info("%d weights since %s, %d already tracked by Garmin", len(rows), floor, len(seen))
 
             uploaded = 0
             for instant, key, kg in rows:
@@ -135,16 +155,26 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
                 if options[CONF_DRY_RUN]:
                     _LOGGER.info("DRY RUN Garmin upload: %s", data)
                     continue
+                if not garmin_available:
+                    break
                 try:
                     await hass.services.async_call("garmin_connect", "add_body_composition", data, blocking=True)
                 except Exception:
                     _LOGGER.exception("Garmin upload failed for %s; stopping to preserve backlog", instant)
-                    return
+                    break
                 # Record immediately after each successful call, so subsequent runs resume.
                 seen[key] = instant.isoformat()
                 checkpoint = max(checkpoint, instant)
                 await store.async_save({"last_uploaded": checkpoint.isoformat(), "seen": seen})
                 uploaded += 1
+
+            if rows and strava_entries:
+                latest_time, _, latest_kg = rows[-1]
+                if latest_time >= checkpoint:
+                    await async_sync_strava_weight(
+                        hass, strava_entries[0], latest_time, latest_kg,
+                        dry_run=options[CONF_DRY_RUN] or options["strava_dry_run"],
+                    )
 
             # Retain IDs for a longer time than the overlap to handle late arrival.
             # No dropping of the checkpoint: outages can still be backfilled.
@@ -154,7 +184,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
                 del seen[key]
             if old:
                 await store.async_save({"last_uploaded": checkpoint.isoformat(), "seen": seen})
-            _LOGGER.info("Google Health to Garmin Connect: Weight Sync finished: %d new uploads%s", uploaded, " (dry run)" if options[CONF_DRY_RUN] else "")
+            _LOGGER.info("Garmin sync finished: %d new uploads%s", uploaded, " (dry run)" if options[CONF_DRY_RUN] else "")
 
     async def run_service(call: ServiceCall) -> None:
         await sync()
@@ -170,5 +200,5 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         await asyncio.sleep(45)
         await sync()
 
-    hass.async_create_background_task(run_later(), "Google Health to Garmin Connect: Weight Sync startup")
+    hass.async_create_background_task(run_later(), "Google Health Weight Sync startup")
     return True
