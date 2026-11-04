@@ -29,10 +29,17 @@
           "disconnect_strava": "Disconnect Strava"
         }
       },
+      "connect_strava": {
+        "title": "Add Strava application credentials",
+        "description": "In a second Home Assistant tab, open [Application credentials](/config/application_credentials) and add the client ID and client secret for Google Health Weight Sync. Save them there, then return here and select Submit to authorize Strava."
+      },
       "disconnect_strava": {
         "title": "Disconnect Strava?",
         "description": "Remove the Strava connection and its last synced timestamp. Garmin will continue with the current settings."
       }
+    },
+    "error": {
+      "credentials_not_found": "No saved app credentials were found for Google Health Weight Sync. Save them in Application credentials, then try again."
     },
     "abort": {
       "missing_profile_write": "Strava needs permission to update your profile weight. Start setup again and grant the profile write permission.",

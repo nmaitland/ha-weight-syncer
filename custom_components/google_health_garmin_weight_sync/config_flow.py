@@ -66,7 +66,15 @@ class StravaConfigFlow(AbstractOAuth2FlowHandler, domain=DOMAIN):
         return self.async_show_menu(step_id="reconfigure", menu_options=steps)
 
     async def async_step_connect_strava(self, user_input=None):
-        return await super().async_step_user()
+        result = await self.async_step_pick_implementation()
+        if result.get("reason") == "missing_credentials":
+            # HA's generic credential dialog restarts setup as a new entry.
+            return self.async_show_form(
+                step_id="connect_strava",
+                data_schema=vol.Schema({}),
+                errors={"base": "credentials_not_found"} if user_input is not None else {},
+            )
+        return result
 
     async def async_step_disconnect_strava(self, user_input=None):
         if user_input is None:

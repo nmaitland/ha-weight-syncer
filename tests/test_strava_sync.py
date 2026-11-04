@@ -113,6 +113,19 @@ class SyncTest(IsolatedAsyncioTestCase):
             await flow.async_oauth_create_entry({"token": {"scope": "read"}})
         abort.assert_called_once_with(reason="missing_profile_write")
 
+    async def test_missing_credentials_resumes_existing_oauth_flow(self):
+        flow = StravaConfigFlow()
+        missing = {"type": "abort", "reason": "missing_credentials"}
+        authorize = {"type": "external", "step_id": "auth"}
+        with patch.object(flow, "async_step_pick_implementation", side_effect=[missing, missing, authorize]):
+            with patch.object(flow, "async_show_form") as form:
+                await flow.async_step_connect_strava()
+                self.assertEqual(form.call_args.kwargs["step_id"], "connect_strava")
+                self.assertEqual(form.call_args.kwargs["errors"], {})
+                await flow.async_step_connect_strava({})
+                self.assertEqual(form.call_args.kwargs["errors"], {"base": "credentials_not_found"})
+                self.assertEqual(await flow.async_step_connect_strava({}), authorize)
+
     async def test_legacy_yaml_with_strava_imports_only_once(self):
         original_data = {**self.entry.data, "last_weight_at": "2026-11-03T07:00:00+00:00"}
         self.entry.data = original_data
