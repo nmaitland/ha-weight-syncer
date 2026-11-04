@@ -3,9 +3,9 @@
   "name": "Google Health to Garmin Connect: Weight Sync",
   "codeowners": ["@nmaitland"],
   "dependencies": ["google_health"],
-  "documentation": "https://github.com/nmaitland/ha-health-syncer",
+  "documentation": "https://github.com/nmaitland/homeassistant-health-syncer",
   "integration_type": "service",
   "iot_class": "cloud_polling",
-  "issue_tracker": "https://github.com/nmaitland/ha-health-syncer/issues",
+  "issue_tracker": "https://github.com/nmaitland/homeassistant-health-syncer/issues",
   "version": "0.1.0"
 }
