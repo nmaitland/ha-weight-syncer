@@ -3,15 +3,64 @@
     "step": {
       "reauth_confirm": {
         "description": "Reconnect your Strava account and allow access to update your profile weight."
+      },
+      "user": {
+        "title": "Set up Weight Sync",
+        "description": "Start in preview mode and check the raw Core log before enabling uploads.",
+        "data": {
+          "start_date": "First weigh-in date (UTC)",
+          "overlap_days": "Days to recheck",
+          "interval_hours": "Hours between syncs",
+          "dry_run": "Preview all uploads",
+          "strava_dry_run": "Preview Strava uploads",
+          "entity_id": "Garmin weight sensor (optional)"
+        },
+        "data_description": {
+          "dry_run": "Preview both destinations without sending any measurements.",
+          "strava_dry_run": "Keep Strava in preview even when Garmin is live.",
+          "entity_id": "Select the receiving account if multiple Garmin accounts are configured."
+        }
+      },
+      "reconfigure": {
+        "title": "Strava account",
+        "menu_options": {
+          "connect_strava": "Connect or reconnect Strava",
+          "disconnect_strava": "Disconnect Strava"
+        }
+      },
+      "disconnect_strava": {
+        "title": "Disconnect Strava?",
+        "description": "Remove the Strava connection and its last synced timestamp. Garmin will continue with the current settings."
       }
     },
     "abort": {
       "missing_profile_write": "Strava needs permission to update your profile weight. Start setup again and grant the profile write permission.",
       "wrong_account": "Sign in to the same Strava athlete you originally connected.",
-      "single_instance_allowed": "A Strava account is already connected."
+      "single_instance_allowed": "Weight Sync is already set up. Select Configure on its existing entry."
     }
   },
   "application_credentials": {
     "description": "Enter the client ID and secret from your Strava API application. For the default My Home Assistant redirect, set the application's Authorization Callback Domain to my.home-assistant.io."
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Weight Sync settings",
+        "description": "Saving changes reloads the sync schedule. A check runs about 45 seconds later.",
+        "data": {
+          "start_date": "First weigh-in date (UTC)",
+          "overlap_days": "Days to recheck",
+          "interval_hours": "Hours between syncs",
+          "dry_run": "Preview all uploads",
+          "strava_dry_run": "Preview Strava uploads",
+          "entity_id": "Garmin weight sensor (optional)"
+        },
+        "data_description": {
+          "dry_run": "Preview both destinations without sending any measurements.",
+          "strava_dry_run": "Keep Strava in preview even when Garmin is live.",
+          "entity_id": "Select the receiving account if multiple Garmin accounts are configured."
+        }
+      }
+    }
   }
 }

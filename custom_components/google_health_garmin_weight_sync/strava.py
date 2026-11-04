@@ -5,7 +5,7 @@ import logging
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.config_entry_oauth2_flow import OAuth2Session
+from homeassistant.helpers.config_entry_oauth2_flow import OAuth2Session, async_get_config_entry_implementation
 
 _LOGGER = logging.getLogger(__name__)
 ATHLETE_URL = "https://www.strava.com/api/v3/athlete"
@@ -13,7 +13,7 @@ ATHLETE_URL = "https://www.strava.com/api/v3/athlete"
 
 async def async_sync_strava_weight(
     hass: HomeAssistant,
-    entry: ConfigEntry[OAuth2Session],
+    entry: ConfigEntry,
     instant: datetime,
     kg: float,
     *,
@@ -30,7 +30,10 @@ async def async_sync_strava_weight(
         return
 
     try:
-        async with await entry.runtime_data.async_request(
+        if entry.runtime_data.strava is None:
+            implementation = await async_get_config_entry_implementation(hass, entry)
+            entry.runtime_data.strava = OAuth2Session(hass, entry, implementation)
+        async with await entry.runtime_data.strava.async_request(
             "PUT", ATHLETE_URL, data={"weight": str(weight)}, timeout=30, allow_redirects=False,
         ) as response:
             if response.status != 200:

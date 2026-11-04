@@ -3,20 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 import logging
 
 import voluptuous as vol
 
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
 from homeassistant.const import CONF_ENTITY_ID
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers.config_entry_oauth2_flow import (
-    OAuth2Session,
-    async_get_config_entry_implementation,
-)
-from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.config_entry_oauth2_flow import OAuth2Session
+from homeassistant.helpers.event import async_call_later, async_track_time_interval
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
@@ -50,27 +48,51 @@ def _parse_time(value: str) -> datetime:
     return dt.astimezone(UTC)
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Attach the optional Strava account to the YAML-configured sync."""
-    implementation = await async_get_config_entry_implementation(hass, entry)
-    entry.runtime_data = OAuth2Session(hass, entry, implementation)
-    return True
+def stored_options(values: dict) -> dict:
+    """Validate options and keep the date JSON-serializable."""
+    options = SCHEMA(values)
+    return {**options, CONF_START_DATE: options[CONF_START_DATE].isoformat()}
+
+
+@dataclass
+class SyncRuntime:
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    active: bool = True
+    strava: OAuth2Session | None = None
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """The sync only uses currently loaded entries."""
+    """Let an in-flight upload persist its checkpoint before reloading."""
+    entry.runtime_data.active = False
+    async with entry.runtime_data.lock:
+        pass
     return True
 
 
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
-    options = config.get(DOMAIN)
-    if options is None:
-        return True
+    """Import legacy YAML once, retaining any existing Strava entry."""
+    if DOMAIN in config:
+        options = stored_options(config[DOMAIN])
+        entries = hass.config_entries.async_entries(DOMAIN)
+        if not entries:
+            hass.async_create_task(hass.config_entries.flow.async_init(
+                DOMAIN, context={"source": SOURCE_IMPORT}, data=options,
+            ))
+        elif not entries[0].options:
+            hass.config_entries.async_update_entry(entries[0], options=options)
+    return True
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Run one scheduler for the saved settings and optional Strava account."""
+    if not entry.options:
+        hass.config_entries.async_update_entry(entry, options=stored_options({}))
+    options = SCHEMA(dict(entry.options))
+    runtime = entry.runtime_data = SyncRuntime()
 
     # Keep the prototype storage key so previous uploads are still recognized.
     store = Store(hass, 1, "aria_garmin_sync.json")
     persisted = await store.async_load() or {}
-    lock = asyncio.Lock()
     start = datetime.combine(options[CONF_START_DATE], datetime.min.time(), UTC)
     seen: dict[str, str] = persisted.get("seen", {})
     checkpoint_raw = persisted.get("last_uploaded")
@@ -78,28 +100,30 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
 
     async def sync() -> None:
         nonlocal checkpoint, seen
-        if lock.locked():
+        if not runtime.active:
+            return
+        if runtime.lock.locked():
             _LOGGER.info("Weight sync already running; skipping overlapping execution")
             return
-        async with lock:
+        async with runtime.lock:
             google_entries = hass.config_entries.async_entries("google_health")
             if len(google_entries) != 1:
                 _LOGGER.error("Expected exactly one Google Health account; found %s", len(google_entries))
                 return
-            runtime = getattr(google_entries[0], "runtime_data", None)
-            body = getattr(runtime, "body_coordinator", None)
+            google_runtime = getattr(google_entries[0], "runtime_data", None)
+            body = getattr(google_runtime, "body_coordinator", None)
             if body is None:
                 _LOGGER.error("Google Health body coordinator not ready; grant health measurements scope")
                 return
             garmin_available = hass.services.has_service("garmin_connect", "add_body_composition")
-            strava_entries = hass.config_entries.async_loaded_entries(DOMAIN)
+            strava_connected = "token" in entry.data
             if not garmin_available:
                 if not options[CONF_DRY_RUN]:
                     _LOGGER.error(
                         "Skipping Garmin uploads. Check that cyberjunky's Garmin Connect integration "
                         "is configured and garmin_connect.add_body_composition appears in Developer tools > Actions"
                     )
-                    if not strava_entries:
+                    if not strava_connected:
                         return
                 else:
                     _LOGGER.info("Garmin upload action unavailable. Continuing with a Google Health preview")
@@ -168,11 +192,11 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
                 await store.async_save({"last_uploaded": checkpoint.isoformat(), "seen": seen})
                 uploaded += 1
 
-            if rows and strava_entries:
+            if rows and strava_connected:
                 latest_time, _, latest_kg = rows[-1]
                 if latest_time >= checkpoint:
                     await async_sync_strava_weight(
-                        hass, strava_entries[0], latest_time, latest_kg,
+                        hass, entry, latest_time, latest_kg,
                         dry_run=options[CONF_DRY_RUN] or options["strava_dry_run"],
                     )
 
@@ -190,15 +214,11 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         await sync()
 
     hass.services.async_register(DOMAIN, "sync", run_service)
+    entry.async_on_unload(lambda: hass.services.async_remove(DOMAIN, "sync"))
 
     async def periodic(_now: datetime) -> None:
         await sync()
 
-    async_track_time_interval(hass, periodic, timedelta(hours=options[CONF_INTERVAL_HOURS]))
-    # Run once after startup; Google Health setup should have completed by then.
-    async def run_later() -> None:
-        await asyncio.sleep(45)
-        await sync()
-
-    hass.async_create_background_task(run_later(), "Google Health Weight Sync startup")
+    entry.async_on_unload(async_track_time_interval(hass, periodic, timedelta(hours=options[CONF_INTERVAL_HOURS])))
+    entry.async_on_unload(async_call_later(hass, 45, periodic))
     return True
