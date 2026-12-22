@@ -42,6 +42,8 @@ Strava receives only the weight in kilograms. The integration saves the successf
 
 The first scan starts at `start_date`. Subsequent scans start at the later of that date and the last uploaded timestamp minus `overlap_days`. The bridge pages through weight and body-fat history, accepts weights between 30 and 250 kg, and pairs the closest body-fat reading within five minutes if it is between 1% and 70%. A missing match sends weight alone.
 
+Once it has three earlier readings to compare with, the bridge holds back a weigh-in more than 3 kg from the median of the last seven accepted ones and logs a warning, so another person on the scale is not uploaded. If three held readings in a row, on different days, agree within 3 kg, it treats them as a real change and sends them.
+
 After each successful action the bridge saves the source ID and checkpoint in HA's `.storage/aria_garmin_sync.json`. Keep this file in your backups. Existing Garmin history is never compared. A crash or ambiguous network response between upload and save can produce a duplicate. Dry runs do not advance the checkpoint. Moving `start_date` backwards after a live test only reaches as far back as the overlap from that checkpoint (configurable from 1 to 90 days). Readings arriving outside the scan window can be missed.
 
 The bridge uses the Google Health integration's internal client for historical data. Repeat the dry-run check after dependency upgrades. Keep live sync disabled for accounts with mixed sources or people unless all their eligible measurements belong in the same Garmin account.

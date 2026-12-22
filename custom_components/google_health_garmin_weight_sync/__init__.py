@@ -6,6 +6,7 @@ import asyncio
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 import logging
+from statistics import median
 
 import voluptuous as vol
 
@@ -28,6 +29,11 @@ CONF_OVERLAP_DAYS = "overlap_days"
 CONF_INTERVAL_HOURS = "interval_hours"
 CONF_DRY_RUN = "dry_run"
 
+MAX_DEVIATION_KG = 3.0
+BASELINE_SIZE = 7
+MIN_BASELINE = 3
+CONFIRMING_DAYS = 3
+
 SCHEMA = vol.Schema(
     {
         vol.Optional(CONF_START_DATE, default="2026-11-01"): cv.date,
@@ -41,11 +47,45 @@ SCHEMA = vol.Schema(
 CONFIG_SCHEMA = vol.Schema({DOMAIN: SCHEMA}, extra=vol.ALLOW_EXTRA)
 
 
-def _parse_time(value: str) -> datetime:
-    dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+def _parse_time(value: str | datetime) -> datetime:
+    # google-health-api 1.x (HA 2026.12) returns datetimes; 0.x returned strings.
+    dt = value if isinstance(value, datetime) else datetime.fromisoformat(value.replace("Z", "+00:00"))
     if dt.tzinfo is None:
         raise ValueError(f"Source measurement has no timezone: {value}")
     return dt.astimezone(UTC)
+
+
+def split_outliers(rows: list[tuple]) -> tuple[list[tuple], list[tuple]]:
+    """Separate time-ordered (instant, key, kg) rows into accepted and held.
+
+    A reading is held when it is too far from the median of recent accepted ones,
+    for example because someone else used the scale. Consecutive held readings that
+    agree with each other on several days are a real change, so they are released.
+    """
+    accepted: list[tuple] = []
+    held: list[tuple] = []
+    pending: list[tuple] = []
+    baseline: list[float] = []
+    for row in rows:
+        kg = row[2]
+        if len(baseline) < MIN_BASELINE or abs(kg - median(baseline)) <= MAX_DEVIATION_KG:
+            accepted.append(row)
+            baseline = [*baseline, kg][-BASELINE_SIZE:]
+            held.extend(pending)
+            pending = []
+            continue
+        pending.append(row)
+        recent = pending[-CONFIRMING_DAYS:]
+        weights = [item[2] for item in recent]
+        if (
+            len({item[0].date() for item in recent}) == CONFIRMING_DAYS
+            and max(weights) - min(weights) <= MAX_DEVIATION_KG
+        ):
+            held.extend(pending[:-CONFIRMING_DAYS])
+            accepted.extend(recent)
+            baseline = weights
+            pending = []
+    return accepted, held + pending
 
 
 def stored_options(values: dict) -> dict:
@@ -97,6 +137,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     seen: dict[str, str] = persisted.get("seen", {})
     checkpoint_raw = persisted.get("last_uploaded")
     checkpoint = _parse_time(checkpoint_raw) if checkpoint_raw else start
+
+    reported: set[str] = set()
 
     async def sync() -> None:
         nonlocal checkpoint, seen
@@ -163,6 +205,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 except (ValueError, TypeError, AttributeError):
                     _LOGGER.warning("Skipping unparseable weight data point")
             rows.sort(key=lambda row: (row[0], row[1]))
+            rows, held = split_outliers(rows)
+            for instant, key, kg in held:
+                if key not in seen and key not in reported:
+                    reported.add(key)
+                    _LOGGER.warning(
+                        "Holding back %.2f kg at %s: more than %.0f kg from recent weigh-ins",
+                        kg, instant, MAX_DEVIATION_KG,
+                    )
             _LOGGER.info("%d weights since %s, %d already tracked by Garmin", len(rows), floor, len(seen))
 
             uploaded = 0

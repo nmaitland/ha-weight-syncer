@@ -1,6 +1,7 @@
 """Exercise the registered sync action with synthetic Google, Garmin and Strava data."""
 
 from copy import deepcopy
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
@@ -98,6 +99,48 @@ class SyncTest(IsolatedAsyncioTestCase):
         await run(None)
         self.assertEqual(self.hass.services.async_call.await_count, 3)
         self.put.assert_awaited_once()
+
+    async def test_datetime_timestamps_from_new_google_client(self):
+        async def pages(**kwargs):
+            data = SimpleNamespace(start_time=datetime(2026, 11, 2, 7, tzinfo=UTC), weight_grams=71000)
+            fat = SimpleNamespace(start_time=datetime(2026, 11, 2, 7, tzinfo=UTC), percentage=15.5)
+
+            async def result(point):
+                yield SimpleNamespace(data_points=[SimpleNamespace(name="new", data=point)])
+            return result(data), result(fat)
+
+        weight, fat = await pages()
+        self.google.weight.list = AsyncMock(return_value=weight)
+        self.google.body_fat.list = AsyncMock(return_value=fat)
+        run = await self.setup_action(dry_run=False)
+        await run(None)
+        sent = self.hass.services.async_call.await_args.args[2]
+        self.assertEqual(sent, {"weight": 71.0, "timestamp": "2026-11-02T07:00:00+00:00", "percent_fat": 15.5})
+
+    async def test_outlier_is_held_from_garmin_and_strava(self):
+        self.weights = [(1, 66.9), (2, 66.6), (3, 66.5), (4, 73.31)]
+        run = await self.setup_action(dry_run=False, strava_dry_run=False)
+        with self.assertLogs(bridge.__name__, level="WARNING") as logs:
+            await run(None)
+        self.assertIn("Holding back 73.31 kg", "\n".join(logs.output))
+        sent = [call.args[2]["weight"] for call in self.hass.services.async_call.await_args_list]
+        self.assertEqual(sent, [66.9, 66.6, 66.5])
+        self.assertEqual(self.put.await_args.kwargs["data"], {"weight": "66.5"})
+        self.weights.append((5, 65.8))
+        with self.assertNoLogs(bridge.__name__, level="WARNING"):
+            await run(None)
+        self.assertEqual(self.hass.services.async_call.await_args.args[2]["weight"], 65.8)
+
+    def test_split_outliers_releases_a_sustained_change(self):
+        def rows(*weights):
+            return [(datetime(2026, 11, day, tzinfo=UTC), str(day), kg) for day, kg in enumerate(weights, 1)]
+
+        change = rows(70, 70, 70, 64, 64.5, 65)
+        self.assertEqual(bridge.split_outliers(change), (change, []))
+        strays = rows(70, 70, 70, 64, 70, 64, 70, 64)
+        accepted, held = bridge.split_outliers(strays)
+        self.assertEqual([row[1] for row in held], ["4", "6", "8"])
+        self.assertEqual(len(accepted), 5)
 
     async def test_garmin_only_install(self):
         self.entry.data = {}
