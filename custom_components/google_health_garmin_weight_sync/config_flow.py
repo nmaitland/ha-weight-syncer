@@ -10,12 +10,23 @@ from homeassistant.helpers import selector
 from homeassistant.helpers.config_entry_oauth2_flow import AbstractOAuth2FlowHandler
 from homeassistant.util import dt as dt_util
 
-from . import DOMAIN, stored_options
+from . import CONF_ARIA_PERSON, CONF_SOURCE, DOMAIN, SOURCE_ARIA, SOURCE_GOOGLE, stored_options
+
+
+def form_errors(values):
+    if values[CONF_SOURCE] == SOURCE_ARIA and not values.get(CONF_ARIA_PERSON, "").strip():
+        return {CONF_ARIA_PERSON: "person_required"}
+    return {}
 
 
 def settings_form(values):
     entity = vol.Optional("entity_id", description={"suggested_value": values.get("entity_id")})
+    person = vol.Optional(CONF_ARIA_PERSON, description={"suggested_value": values.get(CONF_ARIA_PERSON)})
     return vol.Schema({
+        vol.Required(CONF_SOURCE, default=values.get(CONF_SOURCE, SOURCE_GOOGLE)): selector.SelectSelector(
+            selector.SelectSelectorConfig(options=[SOURCE_GOOGLE, SOURCE_ARIA], translation_key=CONF_SOURCE)
+        ),
+        person: selector.TextSelector(),
         vol.Required("start_date", default=values["start_date"]): selector.DateSelector(),
         vol.Required("overlap_days", default=values["overlap_days"]): selector.NumberSelector(
             selector.NumberSelectorConfig(min=1, max=90, step=1, mode=selector.NumberSelectorMode.BOX)
@@ -33,9 +44,12 @@ def settings_form(values):
 
 class SyncOptionsFlow(OptionsFlowWithReload):
     async def async_step_init(self, user_input=None):
+        errors = {}
         if user_input is not None:
-            return self.async_create_entry(title="", data=stored_options(user_input))
-        return self.async_show_form(step_id="init", data_schema=settings_form(self.config_entry.options))
+            if not (errors := form_errors(user_input)):
+                return self.async_create_entry(title="", data=stored_options(user_input))
+        values = user_input or self.config_entry.options
+        return self.async_show_form(step_id="init", data_schema=settings_form(values), errors=errors)
 
 
 class StravaConfigFlow(AbstractOAuth2FlowHandler, domain=DOMAIN):
@@ -49,10 +63,12 @@ class StravaConfigFlow(AbstractOAuth2FlowHandler, domain=DOMAIN):
     async def async_step_user(self, user_input=None):
         if self._async_current_entries():
             return self.async_abort(reason="single_instance_allowed")
+        errors = {}
         if user_input is not None:
-            return await self.async_step_import(user_input)
-        defaults = stored_options({"start_date": dt_util.utcnow().date().isoformat()})
-        return self.async_show_form(step_id="user", data_schema=settings_form(defaults))
+            if not (errors := form_errors(user_input)):
+                return await self.async_step_import(user_input)
+        defaults = user_input or stored_options({"start_date": dt_util.utcnow().date().isoformat()})
+        return self.async_show_form(step_id="user", data_schema=settings_form(defaults), errors=errors)
 
     async def async_step_import(self, user_input):
         if self._async_current_entries():

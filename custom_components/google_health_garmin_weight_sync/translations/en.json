@@ -9,6 +9,8 @@
         "title": "Set up Weight Sync",
         "description": "Start in preview mode and check the raw Core log before enabling uploads.",
         "data": {
+          "source": "Read weigh-ins from",
+          "aria_person": "Your name in Aria Reborn",
           "start_date": "First weigh-in date (UTC)",
           "overlap_days": "Days to recheck",
           "interval_hours": "Hours between syncs",
@@ -17,6 +19,7 @@
           "entity_id": "Garmin weight sensor (optional)"
         },
         "data_description": {
+          "aria_person": "Only for Aria Reborn: the name of your user profile there. Only weigh-ins it accepted as yours are sent.",
           "dry_run": "Preview both destinations without sending any measurements.",
           "strava_dry_run": "Keep Strava in preview even when Garmin is live.",
           "entity_id": "Select the receiving account if multiple Garmin accounts are configured."
@@ -39,7 +42,8 @@
       }
     },
     "error": {
-      "credentials_not_found": "No saved app credentials were found for Google Health Weight Sync. Save them in Application credentials, then try again."
+      "credentials_not_found": "No saved app credentials were found for Google Health Weight Sync. Save them in Application credentials, then try again.",
+      "person_required": "Enter the name of your Aria Reborn user profile."
     },
     "abort": {
       "missing_profile_write": "Strava needs permission to update your profile weight. Start setup again and grant the profile write permission.",
@@ -56,6 +60,8 @@
         "title": "Weight Sync settings",
         "description": "Saving changes reloads the sync schedule. A check runs about 45 seconds later. To link Strava, add your client ID and secret in Application credentials, then choose Reconfigure on the Weight Sync entry.",
         "data": {
+          "source": "Read weigh-ins from",
+          "aria_person": "Your name in Aria Reborn",
           "start_date": "First weigh-in date (UTC)",
           "overlap_days": "Days to recheck",
           "interval_hours": "Hours between syncs",
@@ -64,10 +70,22 @@
           "entity_id": "Garmin weight sensor (optional)"
         },
         "data_description": {
+          "aria_person": "Only for Aria Reborn: the name of your user profile there. Only weigh-ins it accepted as yours are sent.",
           "dry_run": "Preview both destinations without sending any measurements.",
           "strava_dry_run": "Keep Strava in preview even when Garmin is live.",
           "entity_id": "Select the receiving account if multiple Garmin accounts are configured."
         }
+      }
+    },
+    "error": {
+      "person_required": "Enter the name of your Aria Reborn user profile."
+    }
+  },
+  "selector": {
+    "source": {
+      "options": {
+        "google_health": "Google Health",
+        "aria_reborn": "Aria Reborn (scale without the cloud)"
       }
     }
   }

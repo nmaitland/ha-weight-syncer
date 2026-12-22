@@ -1,4 +1,4 @@
-"""Sync Google Health weigh-ins to Garmin Connect and optionally Strava."""
+"""Sync Google Health or Aria Reborn weigh-ins to Garmin Connect and optionally Strava."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ import voluptuous as vol
 
 from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
 from homeassistant.const import CONF_ENTITY_ID
-from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.core import Event, HomeAssistant, ServiceCall, callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.config_entry_oauth2_flow import OAuth2Session
 from homeassistant.helpers.event import async_call_later, async_track_time_interval
@@ -28,6 +28,12 @@ CONF_START_DATE = "start_date"
 CONF_OVERLAP_DAYS = "overlap_days"
 CONF_INTERVAL_HOURS = "interval_hours"
 CONF_DRY_RUN = "dry_run"
+CONF_SOURCE = "source"
+CONF_ARIA_PERSON = "aria_person"
+
+SOURCE_GOOGLE = "google_health"
+SOURCE_ARIA = "aria_reborn"
+ARIA_EVENT = "aria_reborn_measurement"
 
 MAX_DEVIATION_KG = 3.0
 BASELINE_SIZE = 7
@@ -42,6 +48,8 @@ SCHEMA = vol.Schema(
         vol.Optional(CONF_DRY_RUN, default=True): cv.boolean,
         vol.Optional("strava_dry_run", default=True): cv.boolean,
         vol.Optional(CONF_ENTITY_ID): cv.entity_id,
+        vol.Optional(CONF_SOURCE, default=SOURCE_GOOGLE): vol.In([SOURCE_GOOGLE, SOURCE_ARIA]),
+        vol.Optional(CONF_ARIA_PERSON): vol.All(cv.string, str.strip),
     }
 )
 CONFIG_SCHEMA = vol.Schema({DOMAIN: SCHEMA}, extra=vol.ALLOW_EXTRA)
@@ -137,26 +145,93 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     seen: dict[str, str] = persisted.get("seen", {})
     checkpoint_raw = persisted.get("last_uploaded")
     checkpoint = _parse_time(checkpoint_raw) if checkpoint_raw else start
+    use_aria = options[CONF_SOURCE] == SOURCE_ARIA
+    # Aria Reborn announces each weigh-in once, so keep them until uploaded.
+    aria: dict[str, dict] = persisted.get("aria", {})
+
+    async def save() -> None:
+        await store.async_save({"last_uploaded": checkpoint.isoformat(), "seen": seen, "aria": aria})
 
     reported: set[str] = set()
 
-    async def sync() -> None:
-        nonlocal checkpoint, seen
+    async def read_google(body) -> list[tuple] | None:
+        """Return (instant, key, kg, fat) rows from Google Health."""
+        api = body.api
+        floor = max(start, checkpoint - timedelta(days=options[CONF_OVERLAP_DAYS]))
+        now = dt_util.utcnow()
+        # Fetch every page: a single latest-value sensor misses older measurements.
+        weights = []
+        fats = []
+        try:
+            for subapi, destination in ((api.weight, weights), (api.body_fat, fats)):
+                result = await subapi.list(start_time=floor, end_time=now, page_size=500)
+                async for page in result:
+                    destination.extend(page.data_points)
+        except Exception:
+            _LOGGER.exception("Unable to download Google Health measurements")
+            return
+
+        fat_points = []
+        for point in fats:
+            try:
+                fat_points.append((_parse_time(point.data.start_time), float(point.data.percentage)))
+            except (ValueError, TypeError, AttributeError):
+                _LOGGER.warning("Skipping unparseable body-fat data point")
+
+        rows = []
+        for point in weights:
+            try:
+                instant = _parse_time(point.data.start_time)
+                kg = float(point.data.weight_grams) / 1000.0
+                if not (30 <= kg <= 250):
+                    _LOGGER.warning("Skipping implausible weight %.2f kg at %s", kg, instant)
+                    continue
+                # Stable Google resource ID; fall back to time+weight only if absent.
+                key = str(point.name or f"{instant.isoformat()}:{kg:.3f}")
+                rows.append((instant, key, kg))
+            except (ValueError, TypeError, AttributeError):
+                _LOGGER.warning("Skipping unparseable weight data point")
+        rows.sort(key=lambda row: (row[0], row[1]))
+        rows, held = split_outliers(rows)
+        for instant, key, kg in held:
+            if key not in seen and key not in reported:
+                reported.add(key)
+                _LOGGER.warning(
+                    "Holding back %.2f kg at %s: more than %.0f kg from recent weigh-ins",
+                    kg, instant, MAX_DEVIATION_KG,
+                )
+        _LOGGER.info("%d weights since %s, %d already tracked by Garmin", len(rows), floor, len(seen))
+        paired = []
+        for instant, key, kg in rows:
+            nearest = min(fat_points, key=lambda x: abs((x[0] - instant).total_seconds()), default=None)
+            fat = nearest[1] if nearest and abs((nearest[0] - instant).total_seconds()) <= 300 else None
+            paired.append((instant, key, kg, fat))
+        return paired
+
+    def read_aria() -> list[tuple]:
+        """Return (instant, key, kg, fat) rows that Aria Reborn accepted for this person."""
+        rows = [(_parse_time(item["at"]), key, item["kg"], item["fat"]) for key, item in aria.items()]
+        return sorted((row for row in rows if row[0] >= start), key=lambda row: (row[0], row[1]))
+
+    async def sync(wait: bool = False) -> None:
+        nonlocal checkpoint
         if not runtime.active:
             return
-        if runtime.lock.locked():
+        if runtime.lock.locked() and not wait:
             _LOGGER.info("Weight sync already running; skipping overlapping execution")
             return
         async with runtime.lock:
-            google_entries = hass.config_entries.async_entries("google_health")
-            if len(google_entries) != 1:
-                _LOGGER.error("Expected exactly one Google Health account; found %s", len(google_entries))
-                return
-            google_runtime = getattr(google_entries[0], "runtime_data", None)
-            body = getattr(google_runtime, "body_coordinator", None)
-            if body is None:
-                _LOGGER.error("Google Health body coordinator not ready; grant health measurements scope")
-                return
+            body = None
+            if not use_aria:
+                google_entries = hass.config_entries.async_entries("google_health")
+                if len(google_entries) != 1:
+                    _LOGGER.error("Expected exactly one Google Health account; found %s", len(google_entries))
+                    return
+                google_runtime = getattr(google_entries[0], "runtime_data", None)
+                body = getattr(google_runtime, "body_coordinator", None)
+                if body is None:
+                    _LOGGER.error("Google Health body coordinator not ready; grant health measurements scope")
+                    return
             garmin_available = hass.services.has_service("garmin_connect", "add_body_composition")
             strava_connected = "token" in entry.data
             if not garmin_available:
@@ -169,58 +244,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                         return
                 else:
                     _LOGGER.info("Garmin upload action unavailable. Continuing with a Google Health preview")
-            api = body.api
-            floor = max(start, checkpoint - timedelta(days=options[CONF_OVERLAP_DAYS]))
-            now = dt_util.utcnow()
-            # Fetch every page: a single latest-value sensor misses older measurements.
-            weights = []
-            fats = []
-            try:
-                for subapi, destination in ((api.weight, weights), (api.body_fat, fats)):
-                    result = await subapi.list(start_time=floor, end_time=now, page_size=500)
-                    async for page in result:
-                        destination.extend(page.data_points)
-            except Exception:
-                _LOGGER.exception("Unable to download Google Health measurements")
+            if use_aria:
+                # Aria Reborn has already checked whose weigh-ins these are.
+                rows = read_aria()
+                _LOGGER.info("%d weights from Aria Reborn, %d already tracked by Garmin", len(rows), len(seen))
+            elif (rows := await read_google(body)) is None:
                 return
 
-            fat_points = []
-            for point in fats:
-                try:
-                    fat_points.append((_parse_time(point.data.start_time), float(point.data.percentage)))
-                except (ValueError, TypeError, AttributeError):
-                    _LOGGER.warning("Skipping unparseable body-fat data point")
-
-            rows = []
-            for point in weights:
-                try:
-                    instant = _parse_time(point.data.start_time)
-                    kg = float(point.data.weight_grams) / 1000.0
-                    if not (30 <= kg <= 250):
-                        _LOGGER.warning("Skipping implausible weight %.2f kg at %s", kg, instant)
-                        continue
-                    # Stable Google resource ID; fall back to time+weight only if absent.
-                    key = str(point.name or f"{instant.isoformat()}:{kg:.3f}")
-                    rows.append((instant, key, kg))
-                except (ValueError, TypeError, AttributeError):
-                    _LOGGER.warning("Skipping unparseable weight data point")
-            rows.sort(key=lambda row: (row[0], row[1]))
-            rows, held = split_outliers(rows)
-            for instant, key, kg in held:
-                if key not in seen and key not in reported:
-                    reported.add(key)
-                    _LOGGER.warning(
-                        "Holding back %.2f kg at %s: more than %.0f kg from recent weigh-ins",
-                        kg, instant, MAX_DEVIATION_KG,
-                    )
-            _LOGGER.info("%d weights since %s, %d already tracked by Garmin", len(rows), floor, len(seen))
-
             uploaded = 0
-            for instant, key, kg in rows:
+            for instant, key, kg, fat in rows:
                 if key in seen:
                     continue
-                nearest = min(fat_points, key=lambda x: abs((x[0] - instant).total_seconds()), default=None)
-                fat = nearest[1] if nearest and abs((nearest[0] - instant).total_seconds()) <= 300 else None
                 data = {"weight": round(kg, 3), "timestamp": instant.isoformat()}
                 if fat is not None and 1 <= fat <= 70:
                     data["percent_fat"] = round(fat, 2)
@@ -239,11 +273,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 # Record immediately after each successful call, so subsequent runs resume.
                 seen[key] = instant.isoformat()
                 checkpoint = max(checkpoint, instant)
-                await store.async_save({"last_uploaded": checkpoint.isoformat(), "seen": seen})
+                await save()
                 uploaded += 1
 
             if rows and strava_connected:
-                latest_time, _, latest_kg = rows[-1]
+                latest_time, _, latest_kg, _ = rows[-1]
                 if latest_time >= checkpoint:
                     await async_sync_strava_weight(
                         hass, entry, latest_time, latest_kg,
@@ -256,8 +290,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             old = [key for key, instant in seen.items() if _parse_time(instant) < expiry]
             for key in old:
                 del seen[key]
+                aria.pop(key, None)
             if old:
-                await store.async_save({"last_uploaded": checkpoint.isoformat(), "seen": seen})
+                await save()
             _LOGGER.info("Garmin sync finished: %d new uploads%s", uploaded, " (dry run)" if options[CONF_DRY_RUN] else "")
 
     async def run_service(call: ServiceCall) -> None:
@@ -265,6 +300,31 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     hass.services.async_register(DOMAIN, "sync", run_service)
     entry.async_on_unload(lambda: hass.services.async_remove(DOMAIN, "sync"))
+
+    async def weighed(event: Event) -> None:
+        """Keep a weigh-in Aria Reborn credited to this person, then sync it."""
+        try:
+            key = f"aria:{event.data['measurement_id']}"
+            kg = float(event.data["weight_kg"])
+            fat = event.data.get("body_fat_percent")
+            item = {"at": _parse_time(event.data["measured_at"]).isoformat(), "kg": kg,
+                    "fat": None if fat is None else float(fat)}
+        except (KeyError, ValueError, TypeError, AttributeError):
+            _LOGGER.warning("Skipping unparseable Aria Reborn weigh-in")
+            return
+        if key in aria or not 30 <= kg <= 250:
+            return
+        aria[key] = item
+        await save()
+        await sync(wait=True)
+
+    @callback
+    def is_ours(data: dict) -> bool:
+        person = str(data.get("user") or "").casefold()
+        return data.get("status") == "accepted" and person == options.get(CONF_ARIA_PERSON, "").casefold() != ""
+
+    if use_aria:
+        entry.async_on_unload(hass.bus.async_listen(ARIA_EVENT, weighed, event_filter=is_ours))
 
     async def periodic(_now: datetime) -> None:
         await sync()

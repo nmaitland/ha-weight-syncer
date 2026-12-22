@@ -30,6 +30,12 @@ data:
 5. When the preview contains one intended reading missing from Garmin, open **Configure**, turn off **Preview all uploads**, keep **Preview Strava uploads** on and submit. A sync runs about 45 seconds after the settings reload. Confirm exactly one matching entry in Garmin, run the action again, then restart HA. With no intervening weigh-in, both repeats should show zero new Garmin uploads.
 6. To pause uploads, enable **Preview all uploads**. To stop polling altogether, disable the entry. HA backups cannot undo cloud uploads. Check Garmin before retrying an uncertain upload, and redact personal measurements before sharing preview logs.
 
+## Read from Aria Reborn instead of Google Health
+
+If a first-generation Fitbit Aria uploads to Home Assistant through [Aria Reborn](https://github.com/nmaitland/hass-aria-reborn) (this fork, 0.4.0 or later), open **Configure**, set **Read weigh-ins from** to **Aria Reborn** and enter the name of your user profile there. Each weigh-in it accepts as yours is sent right away, including one you confirm later. Pending, guest and dismissed ones are never sent, and the 3 kg check is skipped because Aria Reborn has already checked them. Weigh-ins are kept in the checkpoint file until Garmin has them, and retried at the usual interval.
+
+To go back, choose **Google Health** again. The two sources don't overlap as long as the scale uploads to only one of them.
+
 ## Connect Strava
 
 1. Register your own Strava API application. For the default Home Assistant OAuth redirect, use **my.home-assistant.io** as the **Authorization Callback Domain**. For a custom redirect URI use its hostname. Strava requires an active subscription for Standard Tier developers. [Strava application settings](https://www.strava.com/settings/api) · [Developer tier requirements](https://communityhub.strava.com/insider-journal-9/an-update-to-our-developer-program-13428)

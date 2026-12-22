@@ -180,6 +180,7 @@ class SyncTest(IsolatedAsyncioTestCase):
         self.assertEqual(self.entry.options, {
             "start_date": "2026-11-03", "dry_run": False, "interval_hours": 7,
             "strava_dry_run": True, "overlap_days": 5, "entity_id": "sensor.garmin_weight",
+            "source": "google_health",
         })
         self.entry.options = {**self.entry.options, "interval_hours": 4}
         await bridge.async_setup(self.hass, config)
@@ -229,3 +230,76 @@ class SyncTest(IsolatedAsyncioTestCase):
         self.entry.options = updated
         await bridge.async_setup_entry(self.hass, self.entry)
         self.assertEqual(self.interval.call_args.args[2].total_seconds(), 8 * 3600)
+
+    async def setup_aria(self, **options):
+        await self.setup_action(source="aria_reborn", aria_person="Alex", dry_run=False, strava_dry_run=False, **options)
+        call = self.hass.bus.async_listen.call_args
+        self.assertEqual(call.args[0], "aria_reborn_measurement")
+
+        async def weigh(day, kg, status="accepted", user="Alex", fat=15.5, key=None):
+            data = {
+                "measurement_id": key or f"{day}-{kg}", "status": status, "user": user, "weight_kg": kg,
+                "body_fat_percent": fat, "measured_at": f"2026-11-0{day}T07:00:00+00:00",
+            }
+            if call.kwargs["event_filter"](data):
+                await call.args[1](SimpleNamespace(data=data))
+        return weigh
+
+    def sent(self):
+        return [(c.args[2]["weight"], c.args[2].get("percent_fat")) for c in self.hass.services.async_call.await_args_list]
+
+    async def test_aria_sends_only_accepted_weighins_of_this_person(self):
+        weigh = await self.setup_aria()
+        await weigh(1, 66.5)
+        await weigh(2, 69.3, status="pending", user=None)
+        await weigh(2, 73.3, status="guest", user=None)
+        await weigh(2, 60.1, user="Sam")
+        await weigh(3, 65.8, fat=None)
+        await weigh(3, 65.8, fat=None)
+        self.assertEqual(self.sent(), [(66.5, 15.5), (65.8, None)])
+        self.assertEqual(self.put.await_args.kwargs["data"], {"weight": "65.8"})
+        self.google.weight.list.assert_not_called()
+        # One confirmed later goes to Garmin, but Strava keeps the newest.
+        await weigh(2, 69.3)
+        self.assertEqual(self.sent()[-1], (69.3, 15.5))
+        self.assertEqual(self.put.await_count, 2)
+
+    async def test_aria_keeps_weighins_until_garmin_is_back(self):
+        weigh = await self.setup_aria()
+        self.hass.services.async_call.side_effect = RuntimeError("offline")
+        with self.assertLogs(bridge.__name__, level="ERROR"):
+            await weigh(1, 66.5)
+        self.assertEqual(self.garmin["seen"], {})
+        self.hass.services.async_call = AsyncMock()
+        await self.setup_aria()
+        await self.hass.services.async_register.call_args.args[2](None)
+        self.assertEqual(self.sent(), [(66.5, 15.5)])
+
+    async def test_aria_works_without_google_health(self):
+        self.hass.config_entries.async_entries.side_effect = lambda domain: []
+        weigh = await self.setup_aria()
+        await weigh(1, 66.5)
+        self.assertEqual(self.sent(), [(66.5, 15.5)])
+
+    async def test_google_source_ignores_aria(self):
+        await self.setup_action(dry_run=False)
+        self.hass.bus.async_listen.assert_not_called()
+
+    async def test_switching_back_keeps_upload_history(self):
+        weigh = await self.setup_aria()
+        await weigh(4, 66.5)
+        run = await self.setup_action(dry_run=False)
+        await run(None)
+        await run(None)
+        self.assertEqual(len(self.sent()), 4)
+        self.assertEqual(len(self.garmin["seen"]), 4)
+
+    async def test_aria_needs_a_person(self):
+        flow = SyncOptionsFlow()
+        values = settings_form(bridge.stored_options({}))({"source": "aria_reborn"})
+        with patch.object(flow, "async_show_form") as form:
+            await flow.async_step_init(values)
+        self.assertEqual(form.call_args.kwargs["errors"], {"aria_person": "person_required"})
+        with patch.object(flow, "async_create_entry") as create:
+            await flow.async_step_init({**values, "aria_person": " Alex "})
+        self.assertEqual(create.call_args.kwargs["data"]["aria_person"], "Alex")
