@@ -1,12 +1,12 @@
 {
-  "title": "Google Health Weight Sync",
+  "title": "Weight Syncer",
   "config": {
     "step": {
       "reauth_confirm": {
         "description": "Reconnect your Strava account and allow access to update your profile weight."
       },
       "user": {
-        "title": "Set up Weight Sync",
+        "title": "Set up Weight Syncer",
         "description": "Start in preview mode and check the raw Core log before enabling uploads.",
         "data": {
           "source": "Read weigh-ins from",
@@ -34,21 +34,25 @@
       },
       "connect_strava": {
         "title": "Add Strava application credentials",
-        "description": "In a second Home Assistant tab, open [Application credentials](/config/application_credentials) and add the client ID and client secret for Google Health Weight Sync. Save them there, then return here and select Submit to authorize Strava."
+        "description": "In a second Home Assistant tab, open [Application credentials](/config/application_credentials) and add the client ID and client secret for Weight Syncer. Save them there, then return here and select Submit to authorize Strava."
       },
       "disconnect_strava": {
         "title": "Disconnect Strava?",
         "description": "Remove the Strava connection and its last synced timestamp. Garmin will continue with the current settings."
+      },
+      "migrate": {
+        "title": "Take over from Google Health Weight Sync",
+        "description": "Weight Syncer is the new name of Google Health Weight Sync. Select Submit to copy its settings, upload history and Strava connection. The old entry is disabled, not deleted. Delete it once syncing works here."
       }
     },
     "error": {
-      "credentials_not_found": "No saved app credentials were found for Google Health Weight Sync. Save them in Application credentials, then try again.",
+      "credentials_not_found": "No saved app credentials were found for Weight Syncer. Save them in Application credentials, then try again.",
       "person_required": "Enter the name of your Aria Reborn user profile."
     },
     "abort": {
       "missing_profile_write": "Strava needs permission to update your profile weight. Start setup again and grant the profile write permission.",
       "wrong_account": "Sign in to the same Strava athlete you originally connected.",
-      "single_instance_allowed": "Weight Sync is already set up. Select Configure on its existing entry."
+      "single_instance_allowed": "Weight Syncer is already set up. Select Configure on its existing entry."
     }
   },
   "application_credentials": {
@@ -57,8 +61,8 @@
   "options": {
     "step": {
       "init": {
-        "title": "Weight Sync settings",
-        "description": "Saving changes reloads the sync schedule. A check runs about 45 seconds later. To link Strava, add your client ID and secret in Application credentials, then choose Reconfigure on the Weight Sync entry.",
+        "title": "Weight Syncer settings",
+        "description": "Saving changes reloads the sync schedule. A check runs about 45 seconds later. To link Strava, add your client ID and secret in Application credentials, then choose Reconfigure on the Weight Syncer entry.",
         "data": {
           "source": "Read weigh-ins from",
           "aria_person": "Your name in Aria Reborn",

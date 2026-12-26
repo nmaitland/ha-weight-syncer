@@ -11,6 +11,7 @@ from homeassistant.helpers.config_entry_oauth2_flow import AbstractOAuth2FlowHan
 from homeassistant.util import dt as dt_util
 
 from . import CONF_ARIA_PERSON, CONF_SOURCE, DOMAIN, SOURCE_ARIA, SOURCE_GOOGLE, stored_options
+from .legacy import async_legacy_entry, async_take_over
 
 
 def form_errors(values):
@@ -52,7 +53,7 @@ class SyncOptionsFlow(OptionsFlowWithReload):
         return self.async_show_form(step_id="init", data_schema=settings_form(values), errors=errors)
 
 
-class StravaConfigFlow(AbstractOAuth2FlowHandler, domain=DOMAIN):
+class WeightSyncerConfigFlow(AbstractOAuth2FlowHandler, domain=DOMAIN):
     DOMAIN = DOMAIN
 
     @staticmethod
@@ -63,17 +64,24 @@ class StravaConfigFlow(AbstractOAuth2FlowHandler, domain=DOMAIN):
     async def async_step_user(self, user_input=None):
         if self._async_current_entries():
             return self.async_abort(reason="single_instance_allowed")
+        if async_legacy_entry(self.hass):
+            return await self.async_step_migrate()
         errors = {}
         if user_input is not None:
             if not (errors := form_errors(user_input)):
-                return await self.async_step_import(user_input)
+                return self.async_create_entry(title="Weight Syncer", data={}, options=stored_options(user_input))
         defaults = user_input or stored_options({"start_date": dt_util.utcnow().date().isoformat()})
         return self.async_show_form(step_id="user", data_schema=settings_form(defaults), errors=errors)
 
-    async def async_step_import(self, user_input):
-        if self._async_current_entries():
-            return self.async_abort(reason="single_instance_allowed")
-        return self.async_create_entry(title="Weight Sync", data={}, options=stored_options(user_input))
+    async def async_step_migrate(self, user_input=None):
+        """Continue with the settings and Strava link of the previous name."""
+        if user_input is None:
+            return self.async_show_form(step_id="migrate")
+        if (old := async_legacy_entry(self.hass)) is None:
+            return await self.async_step_user()
+        await self.async_set_unique_id(old.unique_id)
+        await async_take_over(self.hass, old)
+        return self.async_create_entry(title="Weight Syncer", data=dict(old.data), options=stored_options(dict(old.options)))
 
     async def async_step_reconfigure(self, user_input=None):
         steps = ["connect_strava"]

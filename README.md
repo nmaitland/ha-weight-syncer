@@ -1,59 +1,102 @@
-# Google Health Weight Sync
+# Weight Syncer
 
-<img src="custom_components/google_health_garmin_weight_sync/brand/icon.png" alt="Scale with a dial" width="64" height="64">
+<img src="custom_components/weight_syncer/brand/icon.png" alt="Scale with a dial" width="64" height="64">
 
-This unofficial Home Assistant integration copies weigh-ins from Google Health to Garmin Connect, preserving the measurement time and including body fat percentage when available. It reads all weight sources in the selected Google account. **Dry-run mode is enabled by default.**
+An unofficial Home Assistant integration that copies your weigh-ins to **Garmin Connect** and, if you like, to your **Strava** profile. It keeps the time of each weigh-in and includes body fat when available.
 
-Optionally connect Strava to update the current athlete profile weight from the newest eligible weigh-in. Garmin keeps its dated measurement history. Both destinations share one settings screen and the existing manual sync action.
+It reads weigh-ins from one of two sources:
 
-## Upgrade from YAML (0.1.x or 0.2.x)
+| Source | What it reads | When it syncs |
+| --- | --- | --- |
+| **Google Health** | Every weight in one Google account, whichever scale or app it came from | At a set interval |
+| **Aria Reborn** | A first-generation Fitbit Aria that uploads straight to Home Assistant, without the cloud | As soon as you step off the scale |
 
-1. Back up Home Assistant. Replace the entire `custom_components/google_health_garmin_weight_sync` folder with the latest version. **Keep your existing YAML block for the first restart** so HA can import your settings.
-2. Restart HA. Under **Settings → Devices & services → Google Health Weight Sync**, open **Configure** (gear icon). Verify the start date, overlap, interval, Garmin sensor, and both preview switches match your previous settings. If you already linked Strava, the integration reuses its account entry and tokens. Both upload checkpoints are preserved.
-3. Once verified, remove only the `google_health_garmin_weight_sync:` block from `configuration.yaml`. Keep any `logger:` configuration you use for previews. Future edits belong in **Configure**. Options are saved immediately and survive restarts. Leaving the old block in place can re-import it if you later delete the entry.
+**Everything starts in preview mode.** Nothing is sent until you turn that off.
 
-If upgrading from an earlier differently named prototype, rename the old YAML key to `google_health_garmin_weight_sync` for the migration restart, replace the prototype folder, and update manual actions and logger names. Keep the checkpoint file in place.
+## Requirements
 
-## First test in Home Assistant
+- For Garmin: cyberjunky's [Garmin Connect](https://github.com/cyberjunky/home-assistant-garmin_connect) integration, set up with the account that should receive the weigh-ins. **Developer tools → Actions** must list `garmin_connect.add_body_composition`.
+- For Google Health: exactly one account in the [Google Health](https://www.home-assistant.io/integrations/google_health/) integration, with **Health metrics and measurements** granted.
+- For Aria Reborn: [this fork of Aria Reborn](https://github.com/nmaitland/hass-aria-reborn), 0.4.0 or later, with a user profile for you.
+- For Strava: your own Strava API application (see [Connect Strava](#connect-strava)).
 
-1. Configure exactly one **Google Health** account and grant **Health metrics and measurements**. Confirm a known weigh-in appears on its weight sensor. For Garmin uploads, install cyberjunky's **Garmin Connect** integration and configure the receiving account. In **Developer tools → Actions**, verify `garmin_connect.add_body_composition` exists. [Google Health setup](https://www.home-assistant.io/integrations/google_health/) · [Garmin Connect integration](https://github.com/cyberjunky/home-assistant-garmin_connect)
-2. Copy the component folder into `custom_components` beside your HA configuration file and restart. Choose **Settings → Devices & services → Add integration → Google Health Weight Sync**. Pick the UTC date of your test weigh-in. Set the overlap (1–90 days) and interval (1–24 hours). Select a Garmin weight sensor if you have multiple Garmin accounts. Leave **Preview all uploads** and **Preview Strava uploads** on.
-3. For previews, enable the component logger at `info`. Under **Developer tools → Actions → YAML mode**, perform this action:
+You only need the source you use.
 
-```yaml
-action: logger.set_level
-data:
-  custom_components.google_health_garmin_weight_sync: info
-```
+## Install
 
-4. Run `google_health_garmin_weight_sync.sync`. In **Settings → System → Logs → Home Assistant Core → Show raw logs**, search for `DRY RUN Garmin upload`. Verify each proposed weight, timestamp and optional body-fat reading. Dry runs leave the checkpoint untouched.
-5. When the preview contains one intended reading missing from Garmin, open **Configure**, turn off **Preview all uploads**, keep **Preview Strava uploads** on and submit. A sync runs about 45 seconds after the settings reload. Confirm exactly one matching entry in Garmin, run the action again, then restart HA. With no intervening weigh-in, both repeats should show zero new Garmin uploads.
-6. To pause uploads, enable **Preview all uploads**. To stop polling altogether, disable the entry. HA backups cannot undo cloud uploads. Check Garmin before retrying an uncertain upload, and redact personal measurements before sharing preview logs.
+**With HACS or the Marketplace:** add `https://github.com/nmaitland/ha-weight-syncer` as a custom repository of the type **Integration**, then download **Weight Syncer**.
 
-## Read from Aria Reborn instead of Google Health
+**By hand:** copy `custom_components/weight_syncer` into the `custom_components` folder beside your `configuration.yaml`.
 
-If a first-generation Fitbit Aria uploads to Home Assistant through [Aria Reborn](https://github.com/nmaitland/hass-aria-reborn) (this fork, 0.4.0 or later), open **Configure**, set **Read weigh-ins from** to **Aria Reborn** and enter the name of your user profile there. Each weigh-in it accepts as yours is sent right away, including one you confirm later. Pending, guest and dismissed ones are never sent, and the 3 kg check is skipped because Aria Reborn has already checked them. Weigh-ins are kept in the checkpoint file until Garmin has them, and retried at the usual interval.
+Then restart Home Assistant and choose **Settings → Devices & services → Add integration → Weight Syncer**.
 
-To go back, choose **Google Health** again. The two sources don't overlap as long as the scale uploads to only one of them.
+## Settings
+
+Change these at any time under **Configure**.
+
+| Setting | Meaning |
+| --- | --- |
+| Read weigh-ins from | Google Health or Aria Reborn |
+| Your name in Aria Reborn | The name of your user profile there. Only weigh-ins it accepted as yours are sent |
+| First weigh-in date (UTC) | Older weigh-ins are ignored |
+| Days to recheck | How far back to look for late arrivals in Google Health, 1–90 |
+| Hours between syncs | 1–24 |
+| Preview all uploads | Log what would be sent, and send nothing |
+| Preview Strava uploads | The same, for Strava only |
+| Garmin weight sensor | Picks the receiving account if you have several |
+
+## Try it out
+
+1. Leave both preview switches on. Turn on logging in **Developer tools → Actions → YAML mode**:
+
+   ```yaml
+   action: logger.set_level
+   data:
+     custom_components.weight_syncer: info
+   ```
+
+2. Run the action `weight_syncer.sync`. In **Settings → System → Logs → Home Assistant Core → Show raw logs**, look for `DRY RUN Garmin upload` and check each weight and time. With Aria Reborn, weigh yourself first: it only sees weigh-ins from after it was set up.
+3. Turn off **Preview all uploads**. A sync runs about 45 seconds later. Check that Garmin has the weigh-in once, then run the action again: it should report 0 new uploads.
+
+To pause, turn **Preview all uploads** back on. Uploads can't be undone from Home Assistant. Remove personal measurements before you share logs.
 
 ## Connect Strava
 
-1. Register your own Strava API application. For the default Home Assistant OAuth redirect, use **my.home-assistant.io** as the **Authorization Callback Domain**. For a custom redirect URI use its hostname. Strava requires an active subscription for Standard Tier developers. [Strava application settings](https://www.strava.com/settings/api) · [Developer tier requirements](https://communityhub.strava.com/insider-journal-9/an-update-to-our-developer-program-13428)
-2. Add the app's client ID and secret under **Settings → Devices & services → ⋮ → Application credentials**, selecting this integration. On the existing Weight Sync entry choose **⋮ → Reconfigure → Connect or reconnect Strava**. Authorize the receiving athlete and grant `profile:write`. HA stores and refreshes the tokens.
-3. With **Preview Strava uploads** on, run the sync action and look for `DRY RUN Strava profile weight` in the raw Core log. When ready, turn off both preview switches under **Configure**. Check the Strava profile after the next sync. To pause only Strava, turn **Preview Strava uploads** back on. To unlink it, choose **Reconfigure → Disconnect Strava**.
+Strava only stores your current weight, so it gets the newest weigh-in and no history.
 
-Strava receives only the weight in kilograms. The integration saves the successful source timestamp on the Strava account entry. Older backfill cannot roll back a weight this integration already sent, and a failed Strava update is retried on the next scan with the newest eligible reading. Disconnecting Strava clears its checkpoint. [Strava athlete API](https://developers.strava.com/docs/reference/#api-Athletes-updateLoggedInAthlete)
+1. Create an application in the [Strava settings](https://www.strava.com/settings/api). For Home Assistant's default redirect, set **Authorization Callback Domain** to `my.home-assistant.io`. Strava may require a subscription for this.
+2. Add its client ID and secret under **Settings → Devices & services → ⋮ → Application credentials**, choosing **Weight Syncer**.
+3. On the Weight Syncer entry, choose **⋮ → Reconfigure → Connect or reconnect Strava** and allow it to update your profile.
+4. Run a sync, look for `DRY RUN Strava profile weight` in the log, then turn off **Preview Strava uploads**.
 
-## How backfill works
+To unlink it, choose **Reconfigure → Disconnect Strava**.
 
-The first scan starts at `start_date`. Subsequent scans start at the later of that date and the last uploaded timestamp minus `overlap_days`. The bridge pages through weight and body-fat history, accepts weights between 30 and 250 kg, and pairs the closest body-fat reading within five minutes if it is between 1% and 70%. A missing match sends weight alone.
+## How it works
 
-Once it has three earlier readings to compare with, the bridge holds back a weigh-in more than 3 kg from the median of the last seven accepted ones and logs a warning, so another person on the scale is not uploaded. If three held readings in a row, on different days, agree within 3 kg, it treats them as a real change and sends them.
+**Google Health.** Each sync reads weights from the first weigh-in date, or from the last upload minus the days to recheck, whichever is later. Body fat is added if it was measured within five minutes of the weight. A weigh-in more than 3 kg from the median of the last seven is held back with a warning, so that someone else on the scale isn't uploaded. Three in a row on different days that agree with each other count as a real change and are sent.
 
-After each successful action the bridge saves the source ID and checkpoint in HA's `.storage/aria_garmin_sync.json`. Keep this file in your backups. Existing Garmin history is never compared. A crash or ambiguous network response between upload and save can produce a duplicate. Dry runs do not advance the checkpoint. Moving `start_date` backwards after a live test only reaches as far back as the overlap from that checkpoint (configurable from 1 to 90 days). Readings arriving outside the scan window can be missed.
+**Aria Reborn.** It has already worked out whose weigh-in it is, so the 3 kg check is skipped. Guest, uncertain and dismissed weigh-ins are never sent. One you confirm later is sent then, with its original time.
 
-The bridge uses the Google Health integration's internal client for historical data. Repeat the dry-run check after dependency upgrades. Keep live sync disabled for accounts with mixed sources or people unless all their eligible measurements belong in the same Garmin account.
+**Both.** Weights outside 30–250 kg are ignored. Failed uploads are retried at the next sync. What was sent is recorded in `.storage/weight_syncer`, so keep that file in your backups: Garmin itself isn't checked for duplicates. If the connection drops in the middle of an upload, a duplicate is possible.
 
-## Install from HACS once published
+You can switch sources without losing the upload record. They don't overlap as long as your scale uploads to only one of them.
 
-In **HACS → ⋮ → Custom repositories**, add `https://github.com/nmaitland/homeassistant-health-syncer`, choose **Integration**, then download **Google Health Weight Sync**. Follow the configuration and dry-run steps above. [HACS custom repository instructions](https://www.hacs.xyz/docs/faq/custom_repositories/)
+## Coming from Google Health Weight Sync
+
+This is the same integration under a new name. To move:
+
+1. Remove any `google_health_garmin_weight_sync:` block from `configuration.yaml`. Settings are no longer read from there.
+2. Install Weight Syncer beside the old folder and restart.
+3. Add the **Weight Syncer** integration. It offers to copy the settings, upload record and Strava connection, and disables the old entry.
+4. Once syncing works, delete the old entry and the folder `custom_components/google_health_garmin_weight_sync`. Update automations that used the old `sync` action.
+
+## Tests
+
+```sh
+docker run --rm --entrypoint python -v "$PWD:/repo:ro" -w /repo \
+  ghcr.io/home-assistant/home-assistant:2026.10.4 -B -m unittest discover -s tests
+```
+
+## License
+
+[MIT](LICENSE). Not affiliated with Garmin, Google, Fitbit or Strava.

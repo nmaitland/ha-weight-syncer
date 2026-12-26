@@ -1,0 +1,20 @@
+{
+  "domain": "weight_syncer",
+  "name": "Weight Syncer",
+  "after_dependencies": [
+    "google_health"
+  ],
+  "codeowners": [
+    "@nmaitland"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "application_credentials"
+  ],
+  "documentation": "https://github.com/nmaitland/ha-weight-syncer",
+  "integration_type": "service",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/nmaitland/ha-weight-syncer/issues",
+  "single_config_entry": true,
+  "version": "1.0.0"
+}

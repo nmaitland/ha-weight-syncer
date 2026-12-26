@@ -6,8 +6,9 @@ from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
-from custom_components import google_health_garmin_weight_sync as bridge
-from custom_components.google_health_garmin_weight_sync.config_flow import StravaConfigFlow, SyncOptionsFlow, settings_form
+from custom_components import weight_syncer as bridge
+from custom_components.weight_syncer import legacy
+from custom_components.weight_syncer.config_flow import WeightSyncerConfigFlow, SyncOptionsFlow, settings_form
 
 
 class SyncTest(IsolatedAsyncioTestCase):
@@ -118,18 +119,18 @@ class SyncTest(IsolatedAsyncioTestCase):
         self.assertEqual(sent, {"weight": 71.0, "timestamp": "2026-11-02T07:00:00+00:00", "percent_fat": 15.5})
 
     async def test_outlier_is_held_from_garmin_and_strava(self):
-        self.weights = [(1, 66.9), (2, 66.6), (3, 66.5), (4, 73.31)]
+        self.weights = [(1, 80.4), (2, 80.2), (3, 80.1), (4, 86.91)]
         run = await self.setup_action(dry_run=False, strava_dry_run=False)
         with self.assertLogs(bridge.__name__, level="WARNING") as logs:
             await run(None)
-        self.assertIn("Holding back 73.31 kg", "\n".join(logs.output))
+        self.assertIn("Holding back 86.91 kg", "\n".join(logs.output))
         sent = [call.args[2]["weight"] for call in self.hass.services.async_call.await_args_list]
-        self.assertEqual(sent, [66.9, 66.6, 66.5])
-        self.assertEqual(self.put.await_args.kwargs["data"], {"weight": "66.5"})
-        self.weights.append((5, 65.8))
+        self.assertEqual(sent, [80.4, 80.2, 80.1])
+        self.assertEqual(self.put.await_args.kwargs["data"], {"weight": "80.1"})
+        self.weights.append((5, 79.6))
         with self.assertNoLogs(bridge.__name__, level="WARNING"):
             await run(None)
-        self.assertEqual(self.hass.services.async_call.await_args.args[2]["weight"], 65.8)
+        self.assertEqual(self.hass.services.async_call.await_args.args[2]["weight"], 79.6)
 
     def test_split_outliers_releases_a_sustained_change(self):
         def rows(*weights):
@@ -150,14 +151,14 @@ class SyncTest(IsolatedAsyncioTestCase):
         self.put.assert_not_awaited()
 
     async def test_oauth_requires_profile_write(self):
-        flow = StravaConfigFlow()
+        flow = WeightSyncerConfigFlow()
         self.assertEqual(flow.extra_authorize_data["scope"], "profile:write")
         with patch.object(flow, "async_abort") as abort:
             await flow.async_oauth_create_entry({"token": {"scope": "read"}})
         abort.assert_called_once_with(reason="missing_profile_write")
 
     async def test_missing_credentials_resumes_existing_oauth_flow(self):
-        flow = StravaConfigFlow()
+        flow = WeightSyncerConfigFlow()
         missing = {"type": "abort", "reason": "missing_credentials"}
         authorize = {"type": "external", "step_id": "auth"}
         with patch.object(flow, "async_step_pick_implementation", side_effect=[missing, missing, authorize]):
@@ -169,45 +170,62 @@ class SyncTest(IsolatedAsyncioTestCase):
                 self.assertEqual(form.call_args.kwargs["errors"], {"base": "credentials_not_found"})
                 self.assertEqual(await flow.async_step_connect_strava({}), authorize)
 
-    async def test_legacy_yaml_with_strava_imports_only_once(self):
-        original_data = {**self.entry.data, "last_weight_at": "2026-11-03T07:00:00+00:00"}
-        self.entry.data = original_data
-        config = bridge.CONFIG_SCHEMA({bridge.DOMAIN: {
-            "start_date": "2026-11-03", "dry_run": False, "interval_hours": 7,
-            "overlap_days": 5, "entity_id": "sensor.garmin_weight",
-        }})
-        await bridge.async_setup(self.hass, config)
-        self.assertEqual(self.entry.options, {
-            "start_date": "2026-11-03", "dry_run": False, "interval_hours": 7,
-            "strava_dry_run": True, "overlap_days": 5, "entity_id": "sensor.garmin_weight",
-            "source": "google_health",
-        })
-        self.entry.options = {**self.entry.options, "interval_hours": 4}
-        await bridge.async_setup(self.hass, config)
-        await bridge.async_setup(self.hass, {})
-        self.assertEqual(self.entry.options["interval_hours"], 4)
-        self.assertEqual(self.entry.data, original_data)
-        self.hass.config_entries.flow.async_init.assert_not_called()
-
-    async def test_import_without_strava_and_new_ui_setup(self):
-        self.hass.config_entries.async_entries.side_effect = None
-        self.hass.config_entries.async_entries.return_value = []
-        config = bridge.CONFIG_SCHEMA({bridge.DOMAIN: {"dry_run": False}})
-        await bridge.async_setup(self.hass, config)
-        kwargs = self.hass.config_entries.flow.async_init.call_args.kwargs
-        self.assertEqual(kwargs["context"], {"source": "import"})
-        self.assertFalse(kwargs["data"]["dry_run"])
-        flow = StravaConfigFlow()
+    async def test_new_setup_previews_by_default(self):
+        self.hass.config_entries.async_entries.side_effect = lambda domain: []
+        flow = WeightSyncerConfigFlow()
+        flow.hass = self.hass
         with patch.object(flow, "_async_current_entries", return_value=[]):
-            with patch.object(flow, "async_create_entry") as create:
-                await flow.async_step_import(kwargs["data"])
-                self.assertFalse(create.call_args.kwargs["options"]["dry_run"])
-                self.assertEqual(create.call_args.kwargs["data"], {})
             with patch.object(flow, "async_show_form") as form:
                 await flow.async_step_user()
-                defaults = form.call_args.kwargs["data_schema"]({})
+            defaults = form.call_args.kwargs["data_schema"]({})
             self.assertTrue(defaults["dry_run"])
             self.assertTrue(defaults["strava_dry_run"])
+            with patch.object(flow, "async_create_entry") as create:
+                await flow.async_step_user(defaults)
+        self.assertEqual(create.call_args.kwargs["data"], {})
+        self.assertTrue(create.call_args.kwargs["options"]["dry_run"])
+
+    async def test_takes_over_from_the_old_name(self):
+        old = SimpleNamespace(
+            entry_id="old", unique_id="athlete", options=bridge.stored_options({"dry_run": False, "interval_hours": 7}),
+            data={"auth_implementation": "strava-app", "token": {"refresh_token": "t"}, "last_weight_at": "x"},
+        )
+        self.hass.config_entries.async_entries.side_effect = lambda domain: [old] if domain == legacy.LEGACY_DOMAIN else []
+        order = []
+        self.hass.config_entries.async_set_disabled_by = AsyncMock(side_effect=lambda *a: order.append("disabled"))
+        record = {"last_uploaded": "2026-11-03T07:00:00+00:00", "seen": {"1": "2026-11-03T07:00:00+00:00"}}
+        stores = {legacy.LEGACY_STORAGE_KEY: record}
+
+        def store(_hass, _version, key):
+            def load():
+                order.append(key)
+                return stores.get(key)
+            return SimpleNamespace(
+                async_load=AsyncMock(side_effect=load), async_save=AsyncMock(side_effect=lambda v: stores.update({key: v})),
+            )
+
+        self.hass.data = {legacy.DATA_COMPONENT: MagicMock()}
+        self.hass.data[legacy.DATA_COMPONENT].async_client_credentials.return_value = {"strava-app": "credential"}
+        flow = WeightSyncerConfigFlow()
+        flow.hass = self.hass
+        with (
+            patch.object(legacy, "Store", side_effect=store),
+            patch.object(legacy, "async_import_client_credential", AsyncMock()) as credential,
+            patch.object(flow, "_async_current_entries", return_value=[]),
+            patch.object(flow, "async_set_unique_id", AsyncMock()) as unique_id,
+            patch.object(flow, "async_show_form") as form,
+            patch.object(flow, "async_create_entry") as create,
+        ):
+            await flow.async_step_user()
+            self.assertEqual(form.call_args.kwargs["step_id"], "migrate")
+            self.assertEqual(order, [])
+            await flow.async_step_migrate({})
+        self.assertEqual(order[0], "disabled")
+        self.assertEqual(stores[bridge.STORAGE_KEY], record)
+        credential.assert_awaited_once_with(self.hass, bridge.DOMAIN, "credential", "strava-app")
+        unique_id.assert_awaited_once_with("athlete")
+        self.assertEqual(create.call_args.kwargs["data"], old.data)
+        self.assertEqual(create.call_args.kwargs["options"], old.options)
 
     async def test_options_clear_optional_sensor_and_reload_scheduler(self):
         old_action = await self.setup_action(entity_id="sensor.garmin_weight")
@@ -250,36 +268,36 @@ class SyncTest(IsolatedAsyncioTestCase):
 
     async def test_aria_sends_only_accepted_weighins_of_this_person(self):
         weigh = await self.setup_aria()
-        await weigh(1, 66.5)
-        await weigh(2, 69.3, status="pending", user=None)
-        await weigh(2, 73.3, status="guest", user=None)
-        await weigh(2, 60.1, user="Sam")
-        await weigh(3, 65.8, fat=None)
-        await weigh(3, 65.8, fat=None)
-        self.assertEqual(self.sent(), [(66.5, 15.5), (65.8, None)])
-        self.assertEqual(self.put.await_args.kwargs["data"], {"weight": "65.8"})
+        await weigh(1, 80.1)
+        await weigh(2, 83.4, status="pending", user=None)
+        await weigh(2, 87.2, status="guest", user=None)
+        await weigh(2, 62.5, user="Sam")
+        await weigh(3, 79.6, fat=None)
+        await weigh(3, 79.6, fat=None)
+        self.assertEqual(self.sent(), [(80.1, 15.5), (79.6, None)])
+        self.assertEqual(self.put.await_args.kwargs["data"], {"weight": "79.6"})
         self.google.weight.list.assert_not_called()
         # One confirmed later goes to Garmin, but Strava keeps the newest.
-        await weigh(2, 69.3)
-        self.assertEqual(self.sent()[-1], (69.3, 15.5))
+        await weigh(2, 83.4)
+        self.assertEqual(self.sent()[-1], (83.4, 15.5))
         self.assertEqual(self.put.await_count, 2)
 
     async def test_aria_keeps_weighins_until_garmin_is_back(self):
         weigh = await self.setup_aria()
         self.hass.services.async_call.side_effect = RuntimeError("offline")
         with self.assertLogs(bridge.__name__, level="ERROR"):
-            await weigh(1, 66.5)
+            await weigh(1, 80.1)
         self.assertEqual(self.garmin["seen"], {})
         self.hass.services.async_call = AsyncMock()
         await self.setup_aria()
         await self.hass.services.async_register.call_args.args[2](None)
-        self.assertEqual(self.sent(), [(66.5, 15.5)])
+        self.assertEqual(self.sent(), [(80.1, 15.5)])
 
     async def test_aria_works_without_google_health(self):
         self.hass.config_entries.async_entries.side_effect = lambda domain: []
         weigh = await self.setup_aria()
-        await weigh(1, 66.5)
-        self.assertEqual(self.sent(), [(66.5, 15.5)])
+        await weigh(1, 80.1)
+        self.assertEqual(self.sent(), [(80.1, 15.5)])
 
     async def test_google_source_ignores_aria(self):
         await self.setup_action(dry_run=False)
@@ -287,7 +305,7 @@ class SyncTest(IsolatedAsyncioTestCase):
 
     async def test_switching_back_keeps_upload_history(self):
         weigh = await self.setup_aria()
-        await weigh(4, 66.5)
+        await weigh(4, 80.1)
         run = await self.setup_action(dry_run=False)
         await run(None)
         await run(None)

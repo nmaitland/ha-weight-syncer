@@ -1,4 +1,4 @@
-"""Sync Google Health or Aria Reborn weigh-ins to Garmin Connect and optionally Strava."""
+"""Copy weigh-ins from Google Health or Aria Reborn to Garmin Connect and Strava."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from statistics import median
 
 import voluptuous as vol
 
-from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_ENTITY_ID
 from homeassistant.core import Event, HomeAssistant, ServiceCall, callback
 from homeassistant.helpers import config_validation as cv
@@ -21,7 +21,8 @@ from homeassistant.util import dt as dt_util
 
 from .strava import async_sync_strava_weight
 
-DOMAIN = "google_health_garmin_weight_sync"
+DOMAIN = "weight_syncer"
+STORAGE_KEY = DOMAIN
 _LOGGER = logging.getLogger(__name__)
 
 CONF_START_DATE = "start_date"
@@ -52,7 +53,6 @@ SCHEMA = vol.Schema(
         vol.Optional(CONF_ARIA_PERSON): vol.All(cv.string, str.strip),
     }
 )
-CONFIG_SCHEMA = vol.Schema({DOMAIN: SCHEMA}, extra=vol.ALLOW_EXTRA)
 
 
 def _parse_time(value: str | datetime) -> datetime:
@@ -117,20 +117,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     return True
 
 
-async def async_setup(hass: HomeAssistant, config: dict) -> bool:
-    """Import legacy YAML once, retaining any existing Strava entry."""
-    if DOMAIN in config:
-        options = stored_options(config[DOMAIN])
-        entries = hass.config_entries.async_entries(DOMAIN)
-        if not entries:
-            hass.async_create_task(hass.config_entries.flow.async_init(
-                DOMAIN, context={"source": SOURCE_IMPORT}, data=options,
-            ))
-        elif not entries[0].options:
-            hass.config_entries.async_update_entry(entries[0], options=options)
-    return True
-
-
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Run one scheduler for the saved settings and optional Strava account."""
     if not entry.options:
@@ -138,8 +124,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     options = SCHEMA(dict(entry.options))
     runtime = entry.runtime_data = SyncRuntime()
 
-    # Keep the prototype storage key so previous uploads are still recognized.
-    store = Store(hass, 1, "aria_garmin_sync.json")
+    store = Store(hass, 1, STORAGE_KEY)
     persisted = await store.async_load() or {}
     start = datetime.combine(options[CONF_START_DATE], datetime.min.time(), UTC)
     seen: dict[str, str] = persisted.get("seen", {})
@@ -243,7 +228,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     if not strava_connected:
                         return
                 else:
-                    _LOGGER.info("Garmin upload action unavailable. Continuing with a Google Health preview")
+                    _LOGGER.info("Garmin upload action unavailable. Continuing with a preview")
             if use_aria:
                 # Aria Reborn has already checked whose weigh-ins these are.
                 rows = read_aria()

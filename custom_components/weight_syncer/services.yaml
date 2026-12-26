@@ -1,0 +1,3 @@
+sync:
+  name: Sync weigh-ins
+  description: Check for new weigh-ins now. Sends or previews them for Garmin Connect, and the latest weight for a connected Strava profile.
