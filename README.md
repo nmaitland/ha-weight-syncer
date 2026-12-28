@@ -82,17 +82,6 @@ Strava only keeps your current weight, so it gets the newest weigh-in.
 - **Aria Reborn:** only weigh-ins it accepted as yours are sent. One you assign
   to yourself later is sent then, with its original time.
 
-## Coming from Google Health Weight Sync
-
-This is the same integration under a new name.
-
-1. Remove any `google_health_garmin_weight_sync:` block from
-   `configuration.yaml`.
-2. Install Weight Syncer and add the integration. It copies your settings,
-   upload record and Strava connection, and disables the old entry.
-3. Once syncing works, delete the old entry and
-   `custom_components/google_health_garmin_weight_sync`.
-
 ## Limitations
 
 - One person per Home Assistant.

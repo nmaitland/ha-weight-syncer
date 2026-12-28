@@ -7,7 +7,6 @@ from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 from custom_components import weight_syncer as bridge
-from custom_components.weight_syncer import legacy
 from custom_components.weight_syncer.config_flow import WeightSyncerConfigFlow, SyncOptionsFlow, settings_form
 
 
@@ -171,7 +170,6 @@ class SyncTest(IsolatedAsyncioTestCase):
                 self.assertEqual(await flow.async_step_connect_strava({}), authorize)
 
     async def test_new_setup_previews_by_default(self):
-        self.hass.config_entries.async_entries.side_effect = lambda domain: []
         flow = WeightSyncerConfigFlow()
         flow.hass = self.hass
         with patch.object(flow, "_async_current_entries", return_value=[]):
@@ -184,48 +182,6 @@ class SyncTest(IsolatedAsyncioTestCase):
                 await flow.async_step_user(defaults)
         self.assertEqual(create.call_args.kwargs["data"], {})
         self.assertTrue(create.call_args.kwargs["options"]["dry_run"])
-
-    async def test_takes_over_from_the_old_name(self):
-        old = SimpleNamespace(
-            entry_id="old", unique_id="athlete", options=bridge.stored_options({"dry_run": False, "interval_hours": 7}),
-            data={"auth_implementation": "strava-app", "token": {"refresh_token": "t"}, "last_weight_at": "x"},
-        )
-        self.hass.config_entries.async_entries.side_effect = lambda domain: [old] if domain == legacy.LEGACY_DOMAIN else []
-        order = []
-        self.hass.config_entries.async_set_disabled_by = AsyncMock(side_effect=lambda *a: order.append("disabled"))
-        record = {"last_uploaded": "2026-11-03T07:00:00+00:00", "seen": {"1": "2026-11-03T07:00:00+00:00"}}
-        stores = {legacy.LEGACY_STORAGE_KEY: record}
-
-        def store(_hass, _version, key):
-            def load():
-                order.append(key)
-                return stores.get(key)
-            return SimpleNamespace(
-                async_load=AsyncMock(side_effect=load), async_save=AsyncMock(side_effect=lambda v: stores.update({key: v})),
-            )
-
-        self.hass.data = {legacy.DATA_COMPONENT: MagicMock()}
-        self.hass.data[legacy.DATA_COMPONENT].async_client_credentials.return_value = {"strava-app": "credential"}
-        flow = WeightSyncerConfigFlow()
-        flow.hass = self.hass
-        with (
-            patch.object(legacy, "Store", side_effect=store),
-            patch.object(legacy, "async_import_client_credential", AsyncMock()) as credential,
-            patch.object(flow, "_async_current_entries", return_value=[]),
-            patch.object(flow, "async_set_unique_id", AsyncMock()) as unique_id,
-            patch.object(flow, "async_show_form") as form,
-            patch.object(flow, "async_create_entry") as create,
-        ):
-            await flow.async_step_user()
-            self.assertEqual(form.call_args.kwargs["step_id"], "migrate")
-            self.assertEqual(order, [])
-            await flow.async_step_migrate({})
-        self.assertEqual(order[0], "disabled")
-        self.assertEqual(stores[bridge.STORAGE_KEY], record)
-        credential.assert_awaited_once_with(self.hass, bridge.DOMAIN, "credential", "strava-app")
-        unique_id.assert_awaited_once_with("athlete")
-        self.assertEqual(create.call_args.kwargs["data"], old.data)
-        self.assertEqual(create.call_args.kwargs["options"], old.options)
 
     async def test_options_clear_optional_sensor_and_reload_scheduler(self):
         old_action = await self.setup_action(entity_id="sensor.garmin_weight")
@@ -294,7 +250,6 @@ class SyncTest(IsolatedAsyncioTestCase):
         self.assertEqual(self.sent(), [(80.1, 15.5)])
 
     async def test_aria_works_without_google_health(self):
-        self.hass.config_entries.async_entries.side_effect = lambda domain: []
         weigh = await self.setup_aria()
         await weigh(1, 80.1)
         self.assertEqual(self.sent(), [(80.1, 15.5)])

@@ -39,10 +39,6 @@
       "disconnect_strava": {
         "title": "Disconnect Strava?",
         "description": "Remove the Strava connection and its last synced timestamp. Garmin will continue with the current settings."
-      },
-      "migrate": {
-        "title": "Take over from Google Health Weight Sync",
-        "description": "Weight Syncer is the new name of Google Health Weight Sync. Select Submit to copy its settings, upload history and Strava connection. The old entry is disabled, not deleted. Delete it once syncing works here."
       }
     },
     "error": {
